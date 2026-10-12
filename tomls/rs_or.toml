@@ -1,0 +1,27 @@
+# Rust-shaped dialect for Origin. Left is real Origin, right is what you type.
+# Mutable bindings are plain let. No fn match struct or impl blocks: write
+# def and Origin match instead. No references lifetimes or traits. Use one
+# method call per line. Semicolons are stripped on plain lines.
+"pass" _ "//"
+"pass #$c" _ "//$c"
+"pass" _ "/**/"
+"pass #$c" _ "/*$c*/"
+"print $a" _ "println!($a);"
+"print $a" _ "println!($a)"
+"print $a" _ "print!($a);"
+"print $a" _ "print!($a)"
+"print $a" _ "eprintln!($a);"
+"print $a" _ "eprintln!($a)"
+"$a = none" _ "$a = None;"
+"$a = none" _ "$a = None"
+"$x = len($a)" _ "$x = $a.len();"
+"$x = len($a)" _ "$x = $a.len()"
+"len($a)" _ "$a.len();"
+"len($a)" _ "$a.len()"
+"$a = [$b]" _ "$a = vec![$b];"
+"$a = [$b]" _ "$a = vec![$b]"
+"[$b]" _ "vec![$b];"
+"[$b]" _ "vec![$b]"
+"$a.append($x)" _ "$a.push($x);"
+"$a.append($x)" _ "$a.push($x)"
+"$s" _ "$s;"

@@ -1,0 +1,8 @@
+# Python-shaped dialect for Origin. Left is real Origin, right is what you type.
+# Blocks use braces, not colons. def for while try and except need Origin
+# spelling with braces. Use none not None, true not True. One per line.
+"print $a" _ "print($a)"
+"$a = none" _ "$a = None"
+"$a = true" _ "$a = True"
+"$a = false" _ "$a = False"
+"open $f, $m as $a" _ "with open($f, $m) as $a:"
