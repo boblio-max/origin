@@ -1,11 +1,73 @@
-# Dialect mappings — add one mapping per line.
-#
-# Each mapping is:  "<origin source>" <sep> "<dialect line>"
-# (replace <sep> with a single underscore character)
-#
-# Example (template; $name captures text, $$ is a literal dollar sign):
-#   "let $n:int = $v"  maps  "$n:$v"   ->   writing  x:5  becomes  let x:int = 5
-#
-# Shipped dialect mappings (synced from origin-dev ORIGIN_CODE/origin.toml).
-"let $n:int = $v" _ "$n:$v"
-"print $n" _ "p $n"
+# JS-shaped dialect for Origin. Left is real Origin, right is what you type.
+# How to read this file is described in origin_dialect.md.
+# Limits from the keyword guard: keyword-led lines (let const if else for
+# while return break continue import try) parse natively, so spell them the
+# Origin way and skip trailing semicolons there. Use none, not null. Use
+# elif, not else if. Blocks use braces. One statement per line.
+# Spelling rules: bare floor ceil sqrt abs len pi (whole-line Math forms also
+# work). Use == and != inside expressions. Write def, not function. Write
+# for x in items, not C-style for. Errors use except, not catch.
+# Whole-line null shapes map to none: use none inside expressions.
+"pass" _ "//"
+"pass #$c" _ "//$c"
+"print len($a)" _ "console.log($a.length);"
+"print len($a)" _ "console.log($a.length)"
+"print $a" _ "console.log($a);"
+"print $a" _ "console.log($a)"
+"print $a" _ "console.error($a);"
+"print $a" _ "console.error($a)"
+"print $a" _ "console.warn($a);"
+"print $a" _ "console.warn($a)"
+"print $a" _ "console.info($a);"
+"print $a" _ "console.info($a)"
+"let $n = $v" _ "var $n = $v;"
+"let $n = $v" _ "var $n = $v"
+"let $n = none" _ "var $n;"
+"let $n = none" _ "var $n"
+"self.$r" _ "this.$r;"
+"self.$r" _ "this.$r"
+"$n += 1" _ "$n++;"
+"$n += 1" _ "$n++"
+"$n -= 1" _ "$n--;"
+"$n -= 1" _ "$n--"
+"$n += 1" _ "++$n;"
+"$n += 1" _ "++$n"
+"$n -= 1" _ "--$n;"
+"$n -= 1" _ "--$n"
+"$a == $b" _ "$a === $b;"
+"$a == $b" _ "$a === $b"
+"$a != $b" _ "$a !== $b;"
+"$a != $b" _ "$a !== $b"
+"$a = none" _ "$a = null;"
+"$a = none" _ "$a = null"
+"$a = none" _ "$a = undefined;"
+"$a = none" _ "$a = undefined"
+"$x = len($a)" _ "$x = $a.length;"
+"$x = len($a)" _ "$x = $a.length"
+"floor($a)" _ "Math.floor($a);"
+"floor($a)" _ "Math.floor($a)"
+"ceil($a)" _ "Math.ceil($a);"
+"ceil($a)" _ "Math.ceil($a)"
+"sqrt($a)" _ "Math.sqrt($a);"
+"sqrt($a)" _ "Math.sqrt($a)"
+"abs($a)" _ "Math.abs($a);"
+"abs($a)" _ "Math.abs($a)"
+"$x = floor($a)" _ "$x = Math.floor($a);"
+"$x = floor($a)" _ "$x = Math.floor($a)"
+"$x = ceil($a)" _ "$x = Math.ceil($a);"
+"$x = ceil($a)" _ "$x = Math.ceil($a)"
+"$x = sqrt($a)" _ "$x = Math.sqrt($a);"
+"$x = sqrt($a)" _ "$x = Math.sqrt($a)"
+"$x = abs($a)" _ "$x = Math.abs($a);"
+"$x = abs($a)" _ "$x = Math.abs($a)"
+"($a ** $b)" _ "Math.pow($a, $b);"
+"($a ** $b)" _ "Math.pow($a, $b)"
+"$x = ($a ** $b)" _ "$x = Math.pow($a, $b);"
+"$x = ($a ** $b)" _ "$x = Math.pow($a, $b)"
+"pi" _ "Math.PI;"
+"pi" _ "Math.PI"
+"$x = pi" _ "$x = Math.PI;"
+"$x = pi" _ "$x = Math.PI"
+"$a.append($x)" _ "$a.push($x);"
+"$a.append($x)" _ "$a.push($x)"
+"$s" _ "$s;"
