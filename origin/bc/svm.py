@@ -639,6 +639,61 @@ class sVM:
                     except Exception as e:
                         import traceback
                         traceback.print_exc()
+            elif opcode == OpCode.PROC_SPAWN:
+                # Spawn a process. Stack: [cmd_string] or [cmd_string, cwd_string]
+                # Pops command string and optional cwd, returns process ID
+                cwd = self.stack.pop() if len(self.stack) > 0 and isinstance(self.stack[-1], str) else None
+                cmd = self.stack.pop() if len(self.stack) > 0 else ""
+                import subprocess
+                try:
+                    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, stdin=subprocess.DEVNULL)
+                    from ..process import ProcessManager as PM
+                    mgr = PM(proc)
+                    from ..process import register_process
+                    register_process(proc.pid, mgr)
+                    self.stack.append(proc.pid)
+                except Exception as e:
+                    self.stack.append(f"Error: {e}")
+            elif opcode == OpCode.PROC_WAIT:
+                # Wait for a process to finish. Stack: [process_id]
+                pid = self.stack.pop()
+                from ..process import get_process
+                proc_mgr = get_process(pid)
+                if proc_mgr is not None:
+                    result = proc_mgr.wait(timeout=None)
+                    self.stack.append(result)
+                else:
+                    self.stack.append(f"Process {pid} not found")
+            elif opcode == OpCode.PROC_KILL:
+                # Kill a process. Stack: [process_id]
+                pid = self.stack.pop()
+                from ..process import get_process
+                proc_mgr = get_process(pid)
+                if proc_mgr is not None:
+                    proc_mgr.kill()
+                    self.stack.append(f"Process {pid} killed")
+                else:
+                    self.stack.append(f"Process {pid} not found")
+            elif opcode == OpCode.PROC_POLL:
+                # Poll a process. Stack: [process_id]
+                pid = self.stack.pop()
+                from ..process import get_process
+                proc_mgr = get_process(pid)
+                if proc_mgr is not None:
+                    result = proc_mgr.poll()
+                    if result is not None:
+                        self.stack.append(result)
+                    else:
+                        self.stack.append(f"Process {pid} still running")
+                else:
+                    self.stack.append(f"Process {pid} not found")
+            elif opcode == OpCode.SYS_INFO:
+                # Get system information. No stack input.
+                from ..system import info
+                sys_info = info()
+                # Push as a dict on stack
+                import json
+                self.stack.append(json.dumps(sys_info))
 
             elif opcode == OpCode.HALT:
                 break

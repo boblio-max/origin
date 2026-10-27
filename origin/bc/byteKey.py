@@ -82,3 +82,9 @@ class OpCode:
     CUBE         = 0x51
     DIALECT      = 0x52
     OPEN_FILE    = 0x53
+    # OSEE - Process and System Operations
+    PROC_SPAWN   = 0x54
+    PROC_WAIT    = 0x55
+    PROC_KILL    = 0x56
+    PROC_POLL    = 0x57
+    SYS_INFO     = 0x58

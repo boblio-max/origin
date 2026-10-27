@@ -776,6 +776,20 @@ class Compiler:
             self.emit(OpCode.PUSH_CONST, idx)
             self.emit(OpCode.EXEC_PY)
             
+        elif isinstance(node, OSEEExecNode):
+            # OSEE process execution node
+            # Generates bytecode that uses PROC_SPAWN, PROC_WAIT, etc.
+            cmd = node.command
+            if hasattr(cmd, 'value'):
+                cmd = cmd.value
+            if isinstance(cmd, str) and len(cmd) >= 2 and cmd[0] in ('"', "'") and cmd[-1] == cmd[0]:
+                cmd = cmd[1:-1]
+            # Push the command string as a constant
+            cmd_idx = self.add_constant(cmd)
+            self.emit(OpCode.PUSH_CONST, cmd_idx)
+            # Number of arguments (just the command itself)
+            self.emit(OpCode.PROC_SPAWN, 1)
+            
         elif isinstance(node, MoveNode):
             src_name_idx = self.add_constant(node.src)
             dst_name_idx = self.add_constant(node.dst)
