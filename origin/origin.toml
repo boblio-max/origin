@@ -71,3 +71,6 @@
 "$a.append($x)" _ "$a.push($x);"
 "$a.append($x)" _ "$a.push($x)"
 "$s" _ "$s;"
+
+"let x:int = 1
+print x" _ "test"

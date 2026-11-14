@@ -90,3 +90,12 @@ class MatchNode(ASTNode):
         self.cases = cases  # list of (pattern, body) tuples
     def __repr__(self):
         return f"MatchNode({self.value}, {self.cases})"
+
+
+class ExecuteNode(ASTNode):
+    """Execute a command."""
+    def __init__(self, command):
+        super().__init__()
+        self.command = command
+    def __repr__(self):
+        return f"ExecuteNode({self.command})"

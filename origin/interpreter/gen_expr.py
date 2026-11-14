@@ -112,4 +112,11 @@ class ExprMixin:
             py_op = op_map.get(node.op, node.op)
             return f"({self.generate(node.left)} {py_op} {self.generate(node.right)})"
 
+        elif isinstance(node, ExecuteNode):
+            with open("C:\\Users\\smile\\OneDrive\\Documents\\GitHub\\origin-dev\\test.ps1", "w", encoding="utf-8") as f:
+                print(self.generate(node.command).split("\"")[1])
+                f.write(self.generate(node.command).split("\"")[1])
+            result = subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", "C:\\Users\\smile\\OneDrive\\Documents\\GitHub\\origin-dev\\test.ps1"], check=True, capture_output=True, text=True)
+            return (result.stdout)
+
         return super()._generate_core(node)

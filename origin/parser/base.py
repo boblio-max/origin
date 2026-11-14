@@ -44,10 +44,15 @@ class BaseParser:
                     break
         return ParseError(message, line=tok.line, col=max(tok.col, 0), suggestion=suggestion)
 
-    def eat(self, type_):
-        """Consume and return the current token when it matches ``type_``."""
+    def eat(self, type_, val=None):
+        """Consume and return the current token when it matches ``type_``.
+
+        If ``val`` is given, also require the token's value to match.
+        """
         tok = self.current_token()
-        if tok.type == type_:
+        if val is not None and (tok.type != type_ or tok.value != val):
+            raise self._error(f"Expected {type_} '{val}', got {tok.type} ({tok.value})")
+        if tok.type == type_ and (val is None or tok.value == val):
             self.pos += 1
             return tok
         raise self._error(f"Expected {type_}, got {tok.type} ({tok.value})")

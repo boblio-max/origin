@@ -245,6 +245,12 @@ class StmtMixin:
                     flags = self.block()
                 return CommandNode(command, flags)
                 
+            if tok.value == "execute":
+                self.eat("KEYWORD")
+                self.eat("KEYWORD")
+                command = self.special_expr()
+                return ExecuteNode(command)
+            
             if tok.value == "for":
                 self.eat("KEYWORD")
                 # Parse target: allow a single identifier or an unpacking tuple/list
