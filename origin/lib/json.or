@@ -1,0 +1,81 @@
+# origin/lib/json
+# Origin Standard Library
+# json
+#
+# Wrapper around Python's `json` module (stdlib, no pip install needed).
+#
+# Usage:
+#   import json
+#   let s: str = dumps({ "a": 1, "b": 2 }, none)
+#   let pretty: str = dumps({ "a": 1, "b": 2 }, 2)
+#   let obj: any = loads('{"a": 1, "b": 2}')
+#   dump({ "a": 1 }, "out.json", none)
+#   let obj2: any = load("out.json")
+#
+# Dependency: none (Python stdlib)
+
+# Bind the real Python `json` module into the shared namespace once,
+# when the library is imported.
+py {
+    import json as _json
+}
+
+# Serialize an Origin value to a JSON string.
+#   obj    - any Origin value (dict/list/str/int/float/bool/none)
+#   indent - int for pretty-printing, or none for compact output
+# Returns: str
+def dumps(obj, indent) {
+    let _obj: any = obj
+    let _indent = indent
+    let _result: str = ""
+    py {
+        if _indent is not None:
+            _result = _json.dumps(_obj, indent=_indent)
+        else:
+            _result = _json.dumps(_obj)
+    }
+    return _result
+}
+
+# Deserialize a JSON string into an Origin value.
+#   text - JSON string
+# Returns: any (dict/list/str/int/float/bool/none)
+def loads(text) {
+    let _text: str = text
+    let _result: any = none
+    py {
+        _result = _json.loads(_text)
+    }
+    return _result
+}
+
+# Serialize an Origin value and write it to a file as JSON.
+#   obj    - any Origin value
+#   path   - file path (str)
+#   indent - int for pretty-printing, or none for compact output
+def dump(obj, path, indent) {
+    let _obj: any = obj
+    let _path: str = path
+    let _indent = indent
+    py {
+        if _indent is not None:
+            with open(_path, "w", encoding="utf-8") as _f:
+                _json.dump(_obj, _f, indent=_indent)
+        else:
+            with open(_path, "w", encoding="utf-8") as _f:
+                _json.dump(_obj, _f)
+    }
+}
+
+# Read a JSON file and deserialize it into an Origin value.
+#   path - file path (str)
+# Returns: any
+def load(path) {
+    let _path: str = path
+    let _result: any = none
+    py {
+        with open(_path, "r", encoding="utf-8") as _f:
+            _result = _json.load(_f)
+    }
+    return _result
+}

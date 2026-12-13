@@ -140,6 +140,32 @@ class ExprMixin:
                     prompt = StringNode(self.eat("STRING").value[1:-1])
                 return InputNode(prompt)
             
+            if tok.value == "use":
+                self.eat("KEYWORD")  # use
+                if self.current_token().type in ["STRING"]:
+                    url = self.eat("STRING").value
+                elif self.current_token().type in ["IDENT"]:
+                    url = self.eat("IDENT")
+                else:
+                    raise SyntaxError("Required URL for MCP")
+                self.eat("KEYWORD") # with
+                if self.current_token().value in ["tok", "token"]:
+                    self.eat("KEYWORD") # tok/token
+                if self.current_token().type in ["STRING"]:
+                    token = self.eat("STRING")
+                elif self.current_token().type in ["IDENT", "STRING"]:
+                    token = self.eat("IDENT")
+                else:
+                    raise SyntaxError("Required token for MCP use")
+                return MCPInitNode(url, token)
+            if tok.value == "get_addr":
+                self.eat("KEYWORD")
+                if self.current_token().type == "IDENT":
+                    name = self.eat("IDENT").value
+                    return AddrNode(name,FlagNode("get_addr"), None)
+                else:
+                    raise self._error("Expected identifier after 'get_addr'")
+                
             if tok.value == "sqrt":
                 self.eat("KEYWORD")
                 self._expect_symbol("(")

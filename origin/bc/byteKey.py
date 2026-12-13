@@ -82,9 +82,14 @@ class OpCode:
     CUBE         = 0x51
     DIALECT      = 0x52
     OPEN_FILE    = 0x53
-    # OSEE - Process and System Operations
-    PROC_SPAWN   = 0x54
-    PROC_WAIT    = 0x55
-    PROC_KILL    = 0x56
-    PROC_POLL    = 0x57
-    SYS_INFO     = 0x58
+    ADDR         = 0x54
+    EXEC_RUST    = 0x55
+    SIZEOF       = 0x56
+    PEEK         = 0x57
+    POKE         = 0x58
+    PACK         = 0x59
+    UNPACK       = 0x5A
+    SYSCALL      = 0x5B
+    CALL_ADDR    = 0x5C
+    MCP_INIT     = 0x5E  # pops url, token; pushes MCP client handle ([SIM] registry)
+    MCP_CALL_TOOL= 0x5F  # pops client, method, params; pushes call result (nil, [SIM])

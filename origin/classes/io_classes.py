@@ -15,7 +15,15 @@ class PyNode(ASTNode):
         self.code = code
     def __repr__(self):
         return f"PyNode({self.code!r})"
-
+    
+class RustNode(ASTNode):
+    """Raw Rust code block."""
+    def __init__(self, code):
+        super().__init__()
+        self.code = code
+    def __repr__(self):
+        return f"RustNode({self.code!r})"
+    
 class CommandNode(ASTNode):
     def __init__(self, command, flags=None):
         super().__init__()

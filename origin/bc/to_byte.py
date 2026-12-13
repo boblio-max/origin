@@ -3,9 +3,9 @@ import csv
 import math
 import sys
 from pathlib import Path
-from ..classes import *
-from ..lexer import lex
-from ..parser import Parser
+from .classes import *
+from .lexer import lex
+from .parser import Parser
 from .byteKey import OpCode
 import socket
 
@@ -82,6 +82,23 @@ class Compiler:
                 # the stack stays clean for subsequent FOR_ITER handling.
                 if isinstance(stmt, CallNode):
                     self.emit(OpCode.POP)
+            # Terminate the program block and resolve any unresolved calls
+            # (e.g. class instantiation where the class name is not in
+            # self.functions, so it must be loaded from variables at runtime).
+            self.emit(OpCode.HALT)
+            for item in self.unresolved_calls:
+                if len(item) == 2:
+                    func_name, const_idx = item
+                    opcode_idx = None
+                else:
+                    func_name, const_idx, opcode_idx = item
+                if func_name in self.functions:
+                    self.constants[const_idx] = self.functions[func_name]
+                else:
+                    if opcode_idx is not None:
+                        self.bytecode[opcode_idx] = OpCode.LOAD_VAR
+                    else:
+                        raise NameError(f"Function '{func_name}' is not defined")
 
         elif isinstance(node, NumberNode):
             idx = self.add_constant(node.value)
@@ -667,6 +684,27 @@ class Compiler:
             self.emit(OpCode.PUSH_CONST, idx)
             self.emit(OpCode.HARDWARE_CALL, len(node.args))
 
+        elif isinstance(node, MCPInitNode):
+            # MCP_INIT pops token (top), then url. Push url first, then token.
+            url_val = node.url.value if hasattr(node.url, 'value') else node.url
+            tok_val = node.token.value if (node.token is not None and hasattr(node.token, 'value')) else node.token
+            self.emit(OpCode.PUSH_CONST, self.add_constant(url_val))
+            self.emit(OpCode.PUSH_CONST, self.add_constant(tok_val))
+            self.emit(OpCode.MCP_INIT)
+
+        elif isinstance(node, MCPUtilNode):
+            # MCP_CALL_TOOL pops params (top), method, client.
+            # Push client, method, then build params list on top.
+            name_val = node.name.value if hasattr(node.name, 'value') else node.name
+            method_val = node.method.value if hasattr(node.method, 'value') else node.method
+            self.emit(OpCode.PUSH_CONST, self.add_constant(name_val))
+            self.emit(OpCode.PUSH_CONST, self.add_constant(method_val))
+            params = node.params if node.params else []
+            for param in params:
+                self.compile(param)
+            self.emit(OpCode.LIST_INIT, len(params))
+            self.emit(OpCode.MCP_CALL_TOOL)
+
         elif isinstance(node, ReadNode):
             fname = node.file[1:-1] if node.file[:1] in ('"', "'") else node.file
             file_idx = self.add_constant(fname)
@@ -725,7 +763,10 @@ class Compiler:
             idx = self.add_constant(node.code)
             self.emit(OpCode.PUSH_CONST, idx)
             self.emit(OpCode.EXEC_PY)
-        
+        elif isinstance(node, RustNode):
+            idx = self.add_constant(node.code)
+            self.emit(OpCode.PUSH_CONST, idx)
+            self.emit(OpCode.EXEC_RUST)
         elif isinstance(node, ImuNode):
             # Mirror interpreter.py:360 - handled via EXEC_PY to import and instantiate
             code = f"from {node.name} import {node.name}\n__imu_tmp = {node.name}({node.address})"
@@ -776,29 +817,71 @@ class Compiler:
             self.emit(OpCode.PUSH_CONST, idx)
             self.emit(OpCode.EXEC_PY)
             
-        elif isinstance(node, OSEEExecNode):
-            # OSEE process execution node
-            # Generates bytecode that uses PROC_SPAWN, PROC_WAIT, etc.
-            cmd = node.command
-            if hasattr(cmd, 'value'):
-                cmd = cmd.value
-            if isinstance(cmd, str) and len(cmd) >= 2 and cmd[0] in ('"', "'") and cmd[-1] == cmd[0]:
-                cmd = cmd[1:-1]
-            # Push the command string as a constant
-            cmd_idx = self.add_constant(cmd)
-            self.emit(OpCode.PUSH_CONST, cmd_idx)
-            # Number of arguments (just the command itself)
-            self.emit(OpCode.PROC_SPAWN, 1)
-            
         elif isinstance(node, MoveNode):
             src_name_idx = self.add_constant(node.src)
             dst_name_idx = self.add_constant(node.dst)
             self.emit(OpCode.MOVE, dst_name_idx, src_name_idx)
+        
+        elif isinstance(node, AddrNode):
+            # get_addr <src>: push id(variables[src]) onto the stack for expression use.
+            # Store src in temp, use ADDR to compute id into another temp, then load it.
+            src_idx = self.add_constant(node.name)
+            tv = self.add_constant("__ga_val")
+            ta = self.add_constant("__ga_addr")
+            self.emit(OpCode.LOAD_VAR, src_idx)   # push variables[src]
+            self.emit(OpCode.STORE_VAR, tv)        # variables[__ga_val] = variables[src]
+            self.emit(OpCode.ADDR, ta, tv)         # variables[__ga_addr] = id(variables[__ga_val])
+            self.emit(OpCode.LOAD_VAR, ta)         # push id onto stack
             
         elif isinstance(node, CopyNode):
             src_name_idx = self.add_constant(node.src)
             dst_name_idx = self.add_constant(node.dst)
             self.emit(OpCode.COPY, dst_name_idx, src_name_idx)
+            
+        elif isinstance(node, AddrExprNode):
+            # addr <expr>: store expr in temp, get id via ADDR, load address onto stack
+            tmp_val = "__addr_val"
+            tmp_addr = "__addr_addr"
+            self.compile(node.expr)
+            v_idx = self.add_constant(tmp_val)
+            self.emit(OpCode.STORE_VAR, v_idx)
+            a_idx = self.add_constant(tmp_addr)
+            self.emit(OpCode.ADDR, a_idx, v_idx)   # variables[tmp_addr] = id(variables[tmp_val])
+            self.emit(OpCode.LOAD_VAR, a_idx)        # push address onto stack
+            
+        elif isinstance(node, SizeofNode):
+            self.compile(node.expr)
+            self.emit(OpCode.SIZEOF)
+            
+        elif isinstance(node, PeekNode):
+            self.compile(node.address)
+            self.emit(OpCode.PEEK)
+            
+        elif isinstance(node, PokeNode):
+            self.compile(node.address)
+            self.compile(node.value)
+            self.emit(OpCode.POKE)
+            
+        elif isinstance(node, PackNode):
+            self.compile(node.fmt)
+            for v in node.values:
+                self.compile(v)
+            self.emit(OpCode.PACK, len(node.values))
+            
+        elif isinstance(node, UnpackNode):
+            self.compile(node.fmt)
+            self.compile(node.bytes_val)
+            self.emit(OpCode.UNPACK)
+            
+        elif isinstance(node, SyscallNode):
+            self.compile(node.number)
+            for a in node.args:
+                self.compile(a)
+            self.emit(OpCode.SYSCALL, len(node.args))
+            
+        elif isinstance(node, CallAddrNode):
+            self.compile(node.address)
+            self.emit(OpCode.CALL_ADDR)
 
         elif isinstance(node, DialectNode):
             if node.origin_source is not None:
@@ -807,7 +890,7 @@ class Compiler:
                 # Matching is disabled while parsing the expansion, otherwise a
                 # broad template (e.g. "$n:$v") would re-match the substituted
                 # concrete source (e.g. "let x:int = 5") and recurse forever.
-                from .. import dialect as _dialect
+                import dialect as _dialect
                 _prev_enabled = _dialect.enabled()
                 _dialect.set_enabled(False)
                 try:
@@ -823,23 +906,6 @@ class Compiler:
                 idx = self.add_constant((list(node.bytecode), list(node.constants or [])))
                 self.emit(OpCode.DIALECT, idx)
 
-        elif isinstance(node, ProgramNode):
-            self.emit(OpCode.HALT)
-            
-            for item in self.unresolved_calls:
-                if len(item) == 2:
-                    func_name, const_idx = item
-                    opcode_idx = None
-                else:
-                    func_name, const_idx, opcode_idx = item
-                    
-                if func_name in self.functions:
-                    self.constants[const_idx] = self.functions[func_name]
-                else:
-                    if opcode_idx is not None:
-                        self.bytecode[opcode_idx] = OpCode.LOAD_VAR
-                    else:
-                        raise NameError(f"Function '{func_name}' is not defined")
         else:
             pass
 

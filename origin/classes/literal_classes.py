@@ -8,6 +8,15 @@ class NumberNode(ASTNode):
         self.type = _type
     def __repr__(self):
         return f"NumberNode({self.value}, {self.type})"
+
+class AddrStoreNode(ASTNode):
+    """Numeric Address Storage (addr)."""
+    def __init__(self, value):
+        super().__init__()
+        self.value = value
+        self.type = "addr"
+    def __repr__(self):
+        return f"AddrStoreNode({self.value}, {self.type})"
     
 class StringNode(ASTNode):
     """String literal."""

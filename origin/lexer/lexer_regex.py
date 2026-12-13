@@ -23,7 +23,7 @@ TOKEN_REGEX = [
     (r"\+|\-|\*\*|\*|\/\/|\/|\%|\&|\||\^|~", "ARITH"), # Remaining arithmetic/bitwise (without << >>)
     (r"\[|\]|\{|\}",         "BRACKET"),  # Brackets and braces
     (r"\(|\)|:|,|\.|;|\?",   "SYMBOL"),   # Symbols and punctuation
-    (r"\b(none|if|elif|else|for|to|while|write|pi|with|return|py|int|run|read|len|str|sqrt|command|float|let|rand_num|const|in|print|true|execute|false|abs|floor|ceil|append|address|accel|gyro|temp|break|input|skip|continue|def|func|import|from|class|try|call|except|set|ifinstance|pass|as|bool|parallel|range|self|command|match|open)\b", "KEYWORD"), # Reserved keywords
+    (r"\b(none|if|elif|else|for|to|while|write|pi|with|return|mcp|py|rust|int|get_addr|addr|sizeof|peek|poke|pack|use|unpack|tok|token|syscall|call_addr|run|read|len|str|list|sqrt|command|float|let|rand_num|const|in|print|true|execute|false|abs|floor|ceil|append|address|accel|gyro|temp|break|input|skip|continue|def|func|import|from|class|try|call|except|set|ifinstance|pass|as|bool|parallel|range|self|command|match|open)\b", "KEYWORD"), # Reserved keywords
     (r"\b(mpu6050|mpu9250|mpu6500|mpu9255|mpu6000|mpu9150|mpu9256|mpu9257|mpu9258|mpu9259)\b", "IMU"), # IMU keywords
     (r"[A-Za-z_][A-Za-z0-9_]*", "IDENT"), # Identifiers
 ]

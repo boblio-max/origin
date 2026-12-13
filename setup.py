@@ -2,7 +2,7 @@
 
 setup(
     name="origin-or",
-    version="1.7.32",
+    version="1.7.34",
     description="The Origin programming language",
     long_description=open("README.md", encoding="utf-8").read(),
     long_description_content_type="text/markdown",

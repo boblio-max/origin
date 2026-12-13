@@ -1,0 +1,7 @@
+print "Hello from Origin v1.7.34"
+let x: int = 10
+let y: int = 20
+print x + y
+for i in range(1, 4) {
+    print "count: " + str(i)
+}

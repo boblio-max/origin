@@ -1,0 +1,226 @@
+# origin/lib/origin_to_mcp.or
+# Origin Standard Library
+# origin_to_mcp
+#
+# Generic OpenAI-style MCP client over Streamable HTTP.
+# Wraps Python's `requests` library (stdlib-friendly third-party).
+#
+# Protocol:
+#   1. mcp_init(url, token)        -> initialize + notifications/initialized
+#   2. mcp_list_tools()            -> discover tools
+#   3. mcp_call(name, arguments)   -> invoke a tool
+#   4. mcp_rpc(method, params)     -> raw JSON-RPC
+#   5. mcp_reset()                 -> clear stored session
+#
+# Usage:
+#   import origin_to_mcp
+#   let info = mcp_init("https://mcp.example.com/mcp", "sk-...")
+#   print info
+#   let tools = mcp_list_tools()
+#   print tools
+#   let result = mcp_call("my_tool", { "arg1": "value" })
+#   print result
+#   mcp_reset()
+#
+# Dependency: pip install requests
+
+# Bind Python modules once when the library is imported.
+py {
+    import json as _json
+    import requests as _requests
+}
+
+# Mutable module state (bound once, mutated in place).
+#   session_id - Mcp-Session-Id from the server (or none)
+#   url        - MCP endpoint URL
+#   token      - bearer token (or none)
+#   request_id - monotonically increasing JSON-RPC id
+_mcp_state = {
+    "session_id": none,
+    "url": "",
+    "token": none,
+    "request_id": 0,
+}
+
+# Build the request headers for the current session.
+def mcp_headers() {
+    let _h = { "Content-Type": "application/json", "Accept": "application/json, text/event-stream" }
+    if _mcp_state["token"] is not none {
+        _h["Authorization"] = "Bearer " + _mcp_state["token"]
+    }
+    if _mcp_state["session_id"] is not none {
+        _h["Mcp-Session-Id"] = _mcp_state["session_id"]
+    }
+    return _h
+}
+
+# Bump and return the next JSON-RPC id.
+def mcp_next_id() {
+    _mcp_state["request_id"] = _mcp_state["request_id"] + 1
+    return _mcp_state["request_id"]
+}
+
+# Parse a response that may be plain JSON or SSE-wrapped JSON-RPC.
+def mcp_parse_response(_resp) {
+    let _ct: str = ""
+    py {
+        _ct = _resp.headers.get("Content-Type", "")
+    }
+    if "text/event-stream" in _ct {
+        let _data: any = none
+        py {
+            for _ln in _resp.text.splitlines():
+                _l2 = _ln.strip()
+                if _l2.startswith("data: "):
+                    _data = _json.loads(_l2[6:])
+                    break
+            if _data is none:
+                _data = _resp.json()
+        }
+        return _data
+    }
+    let _data2: any = none
+    py {
+        _data2 = _resp.json()
+    }
+    return _data2
+}
+
+# Send a JSON-RPC POST to the MCP server.
+# Returns the parsed body (dict). On HTTP error returns { "error": ..., "status_code": ... }.
+def mcp_post(_payload) {
+    let _resp = none
+    py {
+        _resp = _requests.post(_mcp_state["url"], headers=mcp_headers(), json=_payload)
+    }
+    let _sc: int = 0
+    py {
+        _sc = _resp.status_code
+    }
+    if _sc >= 400 {
+        let _err: str = ""
+        py {
+            _err = "HTTP " + str(_sc) + ": " + _resp.text
+        }
+        return { "error": _err, "status_code": _sc }
+    }
+    let _data: any = mcp_parse_response(_resp)
+    # Capture session id from headers if the server sent one.
+    let _hdrs: dict = none
+    py {
+        _hdrs = dict(_resp.headers)
+    }
+    if _hdrs is not none {
+        if "Mcp-Session-Id" in _hdrs {
+            _mcp_state["session_id"] = _hdrs["Mcp-Session-Id"]
+        }
+    }
+    return _data
+}
+
+# --- Public API ----------------------------------------------------------
+
+# Initialize the MCP session (initialize + notifications/initialized handshake).
+# Returns the initialize result dict.
+def mcp_init(_url, _token) {
+    _mcp_state["url"] = _url
+    _mcp_state["token"] = _token
+    _mcp_state["session_id"] = none
+    _mcp_state["request_id"] = 0
+
+    let _id: int = mcp_next_id()
+    let _init_payload = {
+        "jsonrpc": "2.0",
+        "id": _id,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": { "name": "origin-mcp-client", "version": "1.0.0" },
+        },
+    }
+    let _init_result: any = mcp_post(_init_payload)
+
+    # notifications/initialized (no id field)
+    let _notify_payload = {
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized",
+    }
+    mcp_post(_notify_payload)
+
+    return _init_result
+}
+
+# Return the list of tools advertised by the server.
+def mcp_list_tools() {
+    let _id: int = mcp_next_id()
+    let _payload = {
+        "jsonrpc": "2.0",
+        "id": _id,
+        "method": "tools/list",
+        "params": {},
+    }
+    let _result: any = mcp_post(_payload)
+    if _result is not none {
+        if "result" in _result {
+            let _inner: dict = _result["result"]
+            if _inner is not none {
+                if "tools" in _inner {
+                    return _inner["tools"]
+                }
+            }
+        }
+    }
+    return []
+}
+
+# Call a single tool by name with the given arguments.
+# _arguments may be a dict or none (treated as {}).
+# Returns the tool's result, or an { "error": ... } dict on failure.
+def mcp_call(_name, _arguments) {
+    let _args: dict = {}
+    if _arguments is not none {
+        _args = _arguments
+    }
+    let _id: int = mcp_next_id()
+    let _payload = {
+        "jsonrpc": "2.0",
+        "id": _id,
+        "method": "tools/call",
+        "params": { "name": _name, "arguments": _args },
+    }
+    let _result: any = mcp_post(_payload)
+    if _result is not none {
+        if "error" in _result {
+            return _result
+        }
+        if "result" in _result {
+            return _result["result"]
+        }
+    }
+    return _result
+}
+
+# Send an arbitrary JSON-RPC request (for methods beyond the core set).
+def mcp_rpc(_method, _params) {
+    let _p: dict = {}
+    if _params is not none {
+        _p = _params
+    }
+    let _id: int = mcp_next_id()
+    let _payload = {
+        "jsonrpc": "2.0",
+        "id": _id,
+        "method": _method,
+        "params": _p,
+    }
+    return mcp_post(_payload)
+}
+
+# Clear the stored session (url, token, session_id, request_id).
+def mcp_reset() {
+    _mcp_state["session_id"] = none
+    _mcp_state["url"] = ""
+    _mcp_state["token"] = none
+    _mcp_state["request_id"] = 0
+}

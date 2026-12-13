@@ -48,7 +48,9 @@ origin/lib/calc.or
 origin/lib/graph.or
 origin/lib/gui.or
 origin/lib/gui.py
+origin/lib/json.or
 origin/lib/lora.py
+origin/lib/origin_to_mcp.or
 origin/lib/ospr.py
 origin/lib/transformer.or
 origin/lib/transformer.py

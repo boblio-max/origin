@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: origin-or
-Version: 1.7.31
+Version: 1.7.34
 Summary: The Origin programming language
 Author: Nikhil Mahankali
 Classifier: Development Status :: 4 - Beta
@@ -26,13 +26,13 @@ Dynamic: provides-extra
 Dynamic: requires-python
 Dynamic: summary
 
-# Origin Programming Language · v1.7.31
+# Origin Programming Language · v1.7.34
 
 **Origin** is my programming language — English-like syntax, strict typing, hardware-first (GPIO/servo primitives for Raspberry Pi), and the full Python ecosystem underneath. this repo is the stable release: `pip install origin-or` and you're writing `.or` files. dev chaos happens in `origin-dev`; this is the polished snapshot.
 
 docs live at [docs-origin.onrender.com](https://docs-origin.onrender.com).
 
-## what's new in v1.7.31
+## what's new in v1.7.34
 
 - **JS-shaped default dialect** — the bundled `origin.toml` now maps JavaScript-style lines (`console.log(x);`, `x++;`, `a === b;`, `Math.floor(x);`, `arr.push(x);`, `//` comments, trailing `;`) to real Origin. keyword-led lines (`let`, `if`, `while`, ...) still parse natively, semicolon-free.
 - **dialect preset pack** — `tomls/` ships `js/py/ts/c/cpp/rs/java_or.toml` shorthands plus `origin_dialect.md`, the authoring spec (rules, keyword guard, debugging recipe).

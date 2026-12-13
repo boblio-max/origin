@@ -32,6 +32,31 @@ from .lexer import lex
 from .parser import Parser
 from .errors import ParseError, report_error, translate_python_error
 
+# Origin Codex: pre-execution scan for destructive/dangerous commands.
+_CODEX_ENABLED = True
+try:  # the codex lives in the global python-tools directory
+    import sys as _sys
+    _codex_dir = r"C:\Users\smile\.config\opencode\python-tools"
+    if _codex_dir not in _sys.path:
+        _sys.path.insert(0, _codex_dir)
+    import origin_codex as _codex  # noqa: E402
+except Exception:  # pragma: no cover - codex is optional; never blocks execution
+    _codex = None
+    _CODEX_ENABLED = False
+
+
+def _codex_warn(file_path: str) -> None:
+    """Print a warning report if the source contains dangerous command patterns."""
+    if not _CODEX_ENABLED or _codex is None:
+        return
+    try:
+        hits = _codex.scan_file(file_path)
+    except Exception:
+        return
+    if hits:
+        print(_codex.format_report(hits, source_label=os.path.basename(file_path)))
+        print()  # visual separation before program output
+
 try:
     from .bc.to_byte import Compiler
     from .bc.svm import sVM
@@ -201,6 +226,9 @@ def run_origin(file_path, mode="vm"):
     if mode == "vm" and _HAVE_BC:
         ensure_table()
 
+    # Codex warning: inspect for destructive commands before running.
+    _codex_warn(abs_file_path)
+
     original_cwd = os.getcwd()
     try:
         file_dir = os.path.dirname(abs_file_path)
@@ -268,7 +296,7 @@ def run_origin(file_path, mode="vm"):
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Origin Programming Language v1.7.32")
+        print("Origin Programming Language v1.7.34")
         print("Usage: origin <file.or>")
         print("       origin i <file.or>   (interpreter mode)")
         sys.exit(1)

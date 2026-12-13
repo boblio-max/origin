@@ -11,7 +11,7 @@ class SysMixin:
         """The actual generation logic, separated from the line tracking wrapper."""
         if isinstance(node, ParallelNode):
             code = ""
-            code += "import threading\n"
+            self._add_import("import", "threading")
             code += "_threads = []\n"
             if node.threads > 0:
                 code += "def _parallel_block():\n"
@@ -31,6 +31,7 @@ class SysMixin:
 
         elif isinstance(node, SetNode):
             if node.name == "servo" and node.type_ == "angle":
+                self._add_import("from_import", "adafruit_servokit", "ServoKit")
                 return (
                     f"try:\n"
                     f"    from adafruit_servokit import ServoKit\n"
@@ -155,7 +156,11 @@ class SysMixin:
             # Dialect lines are bytecode-only; the AST interpreter cannot
             # inline them, so they are skipped (pass). Use VM mode for dialects.
             return "pass"
-
+        
+        elif isinstance(node, MCPInitNode):
+            self._add_import("from_import", "MCPClient", "interpreter.mcp_client")
+            return f"MCPClient({node.url.value}, {node.token.value})"
+        
         elif isinstance(node, CommandNode):
             # Generate Python code that runs at runtime, not at compile time.
             # Handle both str and Token storage for command (with or without quotes)

@@ -46,13 +46,21 @@ class PolicyEngine:
     def __init__(self, rules: Optional[List[PolicyRule]] = None):
         self.rules: List[PolicyRule] = rules or []
         # Default rules that are always active
+        _cwd = os.path.join(os.getcwd(), "*")
         self._default_rules = [
             # Allow reading files in the current working directory
             PolicyRule(
                 name="read_cwd",
                 operation="file_read",
                 allowed=True,
-                conditions={"path_pattern": os.path.join(os.getcwd(), "*")},
+                conditions={"path_pattern": _cwd},
+            ),
+            # Allow writing/appending files in the current working directory
+            PolicyRule(
+                name="write_cwd",
+                operation="file_write",
+                allowed=True,
+                conditions={"path_pattern": _cwd},
             ),
             # Allow executing approved commands
             PolicyRule(

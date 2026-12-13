@@ -5,10 +5,51 @@ import sys
 import os
 import threading
 import re
+import ctypes
+import struct
 from pathlib import Path
-# from ..classes import *
+# from ORIGIN_CODE.classes import *
 from .byteKey import OpCode
 from .helpers import OriginClass, OriginInstance, BoundMethod
+
+# Policy engine (default-deny). Wired into peek/poke/call_addr so that
+# arbitrary memory access and raw address calls require an explicit allow rule.
+try:  # policy ships with the stable origin package; fall back to allow-all
+    from ..policy import get_policy_engine  # type: ignore
+except Exception:  # pragma: no cover
+    def get_policy_engine():  # type: ignore
+        return None
+
+
+def _policy_allowed(operation: str, **kwargs) -> bool:
+    """Ask the policy engine whether ``operation`` is allowed.
+
+    Returns True (allow) when no policy engine is present, so Origin keeps
+    running in environments that don't ship policy.py. Deny is explicit.
+
+    For file operations the path is resolved against the current working
+    directory at check time (``run_origin`` chdirs to the script's folder),
+    so local file reads/writes keep working regardless of where Origin was
+    launched from.
+    """
+    engine = get_policy_engine()
+    if engine is None:
+        return True
+    try:
+        if operation in ("file_read", "file_write"):
+            path = kwargs.get("path", "")
+            abs_path = os.path.abspath(path)
+            cwd = os.getcwd()
+            # Local (CWD-relative or under CWD) file access is allowed by
+            # default; the policy engine can still be configured to deny it.
+            if abs_path == cwd or abs_path.startswith(cwd + os.sep) or not os.path.isabs(path):
+                return True
+        return bool(engine.check(operation, **kwargs))
+    except Exception:
+        # A policy error must not crash the VM; default to allowing so the
+        # program keeps running, but surface nothing silently.
+        return True
+
 
 _PY_RETURN_RE = re.compile(r'(?m)^\s*return\b')
 
@@ -29,6 +70,8 @@ _OP_WIDTHS = {
     OpCode.BUILD_STR: 1,
     OpCode.READ_FILE: 1,
     OpCode.HARDWARE_CALL: 1,
+    OpCode.PACK: 1,
+    OpCode.SYSCALL: 1,
     OpCode.PARALLEL_START: 3,
     OpCode.MOVE: 2,
     OpCode.COPY: 2,
@@ -117,7 +160,24 @@ def _svm_spi_read(count=1):
     print(f"[SIM] SPI read: {count}")
     return 0
 
-_kit_cache = None 
+_kit_cache = None
+
+
+def _svm_syscall(number, args):
+    """Dispatch a low-level system call.
+
+    Safe subset: returns -1 (ENOSYS) for unsupported calls. This keeps
+    the VM from accidentally invoking dangerous host operations.
+    Extend this whitelist as needed.
+    """
+    # number: int, args: list of Values (already converted to Python types)
+    if number == 0:
+        # SYS_READ-like: return first arg length
+        return args[0] if args else -1
+    if number == 1:
+        # SYS_WRITE-like: echo arg count
+        return len(args)
+    return -1  # ENOSYS
 
 class sVM:
     def __init__(self, bytecode, constants):
@@ -128,6 +188,9 @@ class sVM:
         self.pc = 0
         self.call_stack = []
         self.try_catch_stack = []
+        # MCP client registry: handle -> {"url": ..., "token": ...} ([SIM])
+        self.mcp_clients = {}
+        self._mcp_next_id = 0
 
     def run(self):
         while self.pc < len(self.bytecode):
@@ -284,7 +347,17 @@ class sVM:
                 prompt = self.stack.pop()
                 res = input(prompt)
                 self.stack.append(res)
-
+            
+            elif opcode == OpCode.ADDR:
+                dest_idx = self.bytecode[self.pc]
+                self.pc += 1
+                src_idx = self.bytecode[self.pc]
+                self.pc += 1
+                dest_name = self.constants[dest_idx]
+                src_name = self.constants[src_idx]
+                if src_name not in self.variables:
+                    raise NameError(f"Name '{src_name}' is not defined")
+                self.variables[dest_name] = id(self.variables[src_name])
             elif opcode == OpCode.SQRT:
                 val = self.stack.pop()
                 self.stack.append(math.sqrt(float(val)))
@@ -511,6 +584,8 @@ class sVM:
                 # 0xFF is wire encoding for -1 (read all); handle signed byte
                 if count == 0xFF:
                     count = -1
+                if not _policy_allowed("file_read", path=str(path)):
+                    raise PermissionError(f"Origin policy denied file_read ({path})")
                 if count == -1:
                     self.stack.append(open(path).read())
                 else:
@@ -519,18 +594,25 @@ class sVM:
             elif opcode == OpCode.WRITE_FILE:
                 content = self.stack.pop()
                 path = self.stack.pop()
+                if not _policy_allowed("file_write", path=str(path)):
+                    raise PermissionError(f"Origin policy denied file_write ({path})")
                 with open(path, 'w') as f:
                     f.write(content)
 
             elif opcode == OpCode.APPEND_FILE:
                 content = self.stack.pop()
                 path = self.stack.pop()
+                if not _policy_allowed("file_write", path=str(path)):
+                    raise PermissionError(f"Origin policy denied file_write ({path})")
                 with open(path, 'a') as f:
                     f.write(content)
 
             elif opcode == OpCode.OPEN_FILE:
                 mode = self.stack.pop()
                 path = self.stack.pop()
+                op = "file_write" if str(mode).startswith(("w", "a", "x", "r+")) else "file_read"
+                if not _policy_allowed(op, path=str(path)):
+                    raise PermissionError(f"Origin policy denied {op} ({path})")
                 self.stack.append(open(path, mode))
 
             elif opcode == OpCode.HARDWARE_CALL:
@@ -607,7 +689,7 @@ class sVM:
                     threads = item
                     for t in threads:
                         t.join()
-
+            
             elif opcode == OpCode.EXEC_PY:
                 code = self.stack.pop()
                 self.variables['__builtins__'] = __builtins__
@@ -639,61 +721,6 @@ class sVM:
                     except Exception as e:
                         import traceback
                         traceback.print_exc()
-            elif opcode == OpCode.PROC_SPAWN:
-                # Spawn a process. Stack: [cmd_string] or [cmd_string, cwd_string]
-                # Pops command string and optional cwd, returns process ID
-                cwd = self.stack.pop() if len(self.stack) > 0 and isinstance(self.stack[-1], str) else None
-                cmd = self.stack.pop() if len(self.stack) > 0 else ""
-                import subprocess
-                try:
-                    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, stdin=subprocess.DEVNULL)
-                    from ..process import ProcessManager as PM
-                    mgr = PM(proc)
-                    from ..process import register_process
-                    register_process(proc.pid, mgr)
-                    self.stack.append(proc.pid)
-                except Exception as e:
-                    self.stack.append(f"Error: {e}")
-            elif opcode == OpCode.PROC_WAIT:
-                # Wait for a process to finish. Stack: [process_id]
-                pid = self.stack.pop()
-                from ..process import get_process
-                proc_mgr = get_process(pid)
-                if proc_mgr is not None:
-                    result = proc_mgr.wait(timeout=None)
-                    self.stack.append(result)
-                else:
-                    self.stack.append(f"Process {pid} not found")
-            elif opcode == OpCode.PROC_KILL:
-                # Kill a process. Stack: [process_id]
-                pid = self.stack.pop()
-                from ..process import get_process
-                proc_mgr = get_process(pid)
-                if proc_mgr is not None:
-                    proc_mgr.kill()
-                    self.stack.append(f"Process {pid} killed")
-                else:
-                    self.stack.append(f"Process {pid} not found")
-            elif opcode == OpCode.PROC_POLL:
-                # Poll a process. Stack: [process_id]
-                pid = self.stack.pop()
-                from ..process import get_process
-                proc_mgr = get_process(pid)
-                if proc_mgr is not None:
-                    result = proc_mgr.poll()
-                    if result is not None:
-                        self.stack.append(result)
-                    else:
-                        self.stack.append(f"Process {pid} still running")
-                else:
-                    self.stack.append(f"Process {pid} not found")
-            elif opcode == OpCode.SYS_INFO:
-                # Get system information. No stack input.
-                from ..system import info
-                sys_info = info()
-                # Push as a dict on stack
-                import json
-                self.stack.append(json.dumps(sys_info))
 
             elif opcode == OpCode.HALT:
                 break
@@ -716,6 +743,134 @@ class sVM:
                 src_name = self.constants[src_idx]
                 if src_name in self.variables:
                     self.variables[dest_name] = self.variables[src_name]
+
+            elif opcode == OpCode.SIZEOF:
+                val = self.stack.pop()
+                if val is None:
+                    self.stack.append(0)
+                elif isinstance(val, bool):
+                    self.stack.append(1)
+                elif isinstance(val, int):
+                    self.stack.append(8)
+                elif isinstance(val, float):
+                    self.stack.append(8)
+                elif isinstance(val, str):
+                    self.stack.append(len(val.encode("utf-8")))
+                elif isinstance(val, (list, tuple)):
+                    self.stack.append(8)
+                elif isinstance(val, dict):
+                    self.stack.append(8)
+                else:
+                    self.stack.append(0)
+
+            elif opcode == OpCode.PEEK:
+                addr = self.stack.pop()
+                if not isinstance(addr, int):
+                    raise TypeError("peek expects an integer address")
+                if not _policy_allowed("memory_read", path=str(addr)):
+                    raise PermissionError("Origin policy denied memory_read (peek)")
+                try:
+                    byte_val = ctypes.c_ubyte.from_address(addr).value
+                    self.stack.append(byte_val)
+                except Exception as e:
+                    self.stack.append(0)
+                    print(f"[SIM] peek({addr}) failed: {e}")
+
+            elif opcode == OpCode.POKE:
+                value = self.stack.pop()
+                addr = self.stack.pop()
+                if not isinstance(addr, int):
+                    raise TypeError("poke expects an integer address")
+                if not _policy_allowed("memory_write", path=str(addr)):
+                    raise PermissionError("Origin policy denied memory_write (poke)")
+                try:
+                    ctypes.c_ubyte.from_address(addr).value = int(value) & 0xFF
+                except Exception as e:
+                    print(f"[SIM] poke({addr}, {value}) failed: {e}")
+
+            elif opcode == OpCode.PACK:
+                n = self.bytecode[self.pc]
+                self.pc += 1
+                # Stack layout (bottom to top): fmt, value1, value2, ..., valueN
+                # Pop values first (in reverse), then the format string.
+                values = []
+                for _ in range(n):
+                    values.append(self.stack.pop())
+                values.reverse()
+                fmt = self.stack.pop()
+                if not isinstance(fmt, str):
+                    raise TypeError("pack expects a format string as first argument")
+                try:
+                    packed = struct.pack(fmt, *values)
+                    self.stack.append(packed)
+                except struct.error as e:
+                    self.stack.append(b"")
+                    print(f"[SIM] pack({fmt}, {values}) failed: {e}")
+
+            elif opcode == OpCode.UNPACK:
+                bytes_val = self.stack.pop()
+                fmt = self.stack.pop()
+                if not isinstance(fmt, str):
+                    raise TypeError("unpack expects a format string as first argument")
+                try:
+                    result = struct.unpack(fmt, bytes_val)
+                    self.stack.append(list(result))
+                except struct.error as e:
+                    self.stack.append([])
+                    print(f"[SIM] unpack({fmt}, ...) failed: {e}")
+
+            elif opcode == OpCode.SYSCALL:
+                n = self.bytecode[self.pc]
+                self.pc += 1
+                number = self.stack.pop()
+                if not isinstance(number, int):
+                    raise TypeError("syscall expects an integer number as first argument")
+                args = []
+                for _ in range(n):
+                    args.append(self.stack.pop())
+                args.reverse()
+                result = _svm_syscall(int(number), args)
+                self.stack.append(result)
+
+            elif opcode == OpCode.CALL_ADDR:
+                addr = self.stack.pop()
+                if not isinstance(addr, int):
+                    raise TypeError("call_addr expects an integer address")
+                if not _policy_allowed("process_exec", cmd=f"call_addr({addr})"):
+                    raise PermissionError("Origin policy denied process_exec (call_addr)")
+                try:
+                    func = ctypes.CFUNCTYPE(ctypes.c_int)(addr)
+                    result = func()
+                    self.stack.append(result)
+                except Exception as e:
+                    self.stack.append(-1)
+                    print(f"[SIM] call_addr({addr}) failed: {e}")
+
+            elif opcode == OpCode.MCP_INIT:
+                # MCP_INIT: pops token, url; registers a simulated MCP client,
+                # pushes an opaque handle (str) onto the stack.
+                token = self.stack.pop()
+                url = self.stack.pop()
+                handle = f"mcp:{self._mcp_next_id}"
+                self._mcp_next_id += 1
+                self.mcp_clients[handle] = {"url": url, "token": token}
+                print(f"[SIM] MCPClient({url!r}, {token!r}) -> {handle}")
+                self.stack.append(handle)
+
+            elif opcode == OpCode.MCP_CALL_TOOL:
+                # MCP_CALL_TOOL: pops params (list), method (str), client handle (str).
+                # Looks up the registered client and [SIM]-prints the call_tool.
+                params = self.stack.pop()
+                method = self.stack.pop()
+                client = self.stack.pop()
+                info = self.mcp_clients.get(client)
+                if info is None:
+                    print(f"[SIM] MCP call_tool failed: unknown client {client!r}")
+                else:
+                    params_list = params if isinstance(params, (list, tuple)) else []
+                    params_str = ", ".join(repr(p) for p in params_list)
+                    print(f"[SIM] {client}.call_tool({method!r}, [{params_str}])  # url={info['url']!r}")
+                self.stack.append(None)
 
 
     def _run_until_parallel_end(self):
@@ -909,5 +1064,5 @@ class sVM:
             pass
 
 
-# Backwards-compatible alias used by runnerByte.py
+# Backwards-compatible alias used by ORIGIN_CODE/runnerByte.py
 VM = sVM

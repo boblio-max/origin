@@ -551,6 +551,9 @@ class StmtMixin:
                 "write", "append", "read", "input", "sqrt", "rand_num",
                 "true", "false", "pi", "none", "len", "call",
                 "int", "str", "float", "bool",
+                "addr", "sizeof", "peek", "poke", "pack", "unpack",
+                "syscall", "call_addr", "get_addr",
+                "use", "mcp",
             }
             if tok.value not in allowed:
                 raise self._error(

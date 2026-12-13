@@ -99,3 +99,21 @@ class ExecuteNode(ASTNode):
         self.command = command
     def __repr__(self):
         return f"ExecuteNode({self.command})"
+    
+class AddrNode(ASTNode):
+    """Address operation (get_addr)."""
+    def __init__(self, name, value, _type=None):
+        super().__init__()
+        self.name, self.value, self.type = name, value, _type
+    def __repr__(self):
+        return f"AddrNode({self.name}, {self.value}, {self.type})"
+
+class MCPInitNode(ASTNode):
+    """MCP init operation (binds an MCP client to a name)."""
+    def __init__(self, url: str, token: str | None = None):
+        super().__init__()
+        self.url = url
+        self.token = token
+    def __repr__(self):
+        return f"MCPInitNode({self.url}, {self.token})"
+    
