@@ -1,4 +1,4 @@
-# Origin Programming Language · v1.7.35
+# Origin Programming Language · v1.7.36
 
 **Origin** is my programming language — English-like syntax, strict typing, hardware-first (GPIO/servo primitives for Raspberry Pi), and the full Python ecosystem underneath. this repo is the stable release: `pip install origin-or` and you're writing `.or` files. dev chaos happens in `origin-dev`; this is the polished snapshot.
 

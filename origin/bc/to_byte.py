@@ -38,6 +38,15 @@ class Compiler:
         self.bytecode[idx] = (target >> 8) & 0xFF
         self.bytecode[idx+1] = target & 0xFF
 
+    def bp_helper(self, node):
+        for stmt in node.statements:
+            self.compile(stmt)
+            # If the statement is a standalone call (e.g. `list.append(x)`),
+            # its return value (often None) is left on the stack. Pop it so
+            # the stack stays clean for subsequent FOR_ITER handling.
+            if isinstance(stmt, CallNode):
+                self.emit(OpCode.POP)
+
     def get_type(self, node):
         """Infer the type of an AST node."""
         if hasattr(node, 'type') and node.type is not None:
@@ -74,14 +83,8 @@ class Compiler:
         return len(self.constants) - 1
 
     def compile(self, node):
-        if isinstance(node, ProgramNode) or isinstance(node, BlockNode):
-            for stmt in node.statements:
-                self.compile(stmt)
-                # If the statement is a standalone call (e.g. `list.append(x)`),
-                # its return value (often None) is left on the stack. Pop it so
-                # the stack stays clean for subsequent FOR_ITER handling.
-                if isinstance(stmt, CallNode):
-                    self.emit(OpCode.POP)
+        if isinstance(node, ProgramNode):
+            self.bp_helper(node)
             # Terminate the program block and resolve any unresolved calls
             # (e.g. class instantiation where the class name is not in
             # self.functions, so it must be loaded from variables at runtime).
@@ -99,6 +102,9 @@ class Compiler:
                         self.bytecode[opcode_idx] = OpCode.LOAD_VAR
                     else:
                         raise NameError(f"Function '{func_name}' is not defined")
+
+        elif isinstance(node, BlockNode):
+            self.bp_helper(node)
 
         elif isinstance(node, NumberNode):
             idx = self.add_constant(node.value)
