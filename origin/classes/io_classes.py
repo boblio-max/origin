@@ -8,21 +8,20 @@ class ExecNode(ASTNode):
     def __repr__(self):
         return f"ExecNode({self.code!r})"
 
-class PyNode(ASTNode):
-    """Raw Python code block."""
-    def __init__(self, code):
+class LangNode(ASTNode):
+    """Embedded code block in a foreign language (py, rust, ...).
+
+    ``lang`` is the source language tag ("py", "rust", …) and ``code`` is
+    the raw source text. New languages can be added by handling a new
+    ``lang`` value in the compiler (to_byte.py) and the AST interpreter
+    (interpreter/gen_expr.py) without touching the parser or the node class.
+    """
+    def __init__(self, code, lang="py"):
         super().__init__()
         self.code = code
+        self.lang = lang
     def __repr__(self):
-        return f"PyNode({self.code!r})"
-    
-class RustNode(ASTNode):
-    """Raw Rust code block."""
-    def __init__(self, code):
-        super().__init__()
-        self.code = code
-    def __repr__(self):
-        return f"RustNode({self.code!r})"
+        return f"LangNode({self.code!r}, lang={self.lang!r})"
     
 class CommandNode(ASTNode):
     def __init__(self, command, flags=None):
@@ -135,3 +134,71 @@ class MoveNode(ASTNode):
         self.dst = dst
     def __repr__(self):
         return f"MoveNode({self.src}, {self.dst})"
+
+class AddrExprNode(ASTNode):
+    """'addr <expr>' — returns the memory address (id) of the value of <expr>."""
+    def __init__(self, expr):
+        super().__init__()
+        self.expr = expr
+    def __repr__(self):
+        return f"AddrExprNode({self.expr})"
+
+class SizeofNode(ASTNode):
+    """'sizeof <expr>' — returns the size in bytes of the value of <expr>."""
+    def __init__(self, expr):
+        super().__init__()
+        self.expr = expr
+    def __repr__(self):
+        return f"SizeofNode({self.expr})"
+
+class PeekNode(ASTNode):
+    """'peek <addr>' — reads one byte from a memory address."""
+    def __init__(self, address):
+        super().__init__()
+        self.address = address
+    def __repr__(self):
+        return f"PeekNode({self.address})"
+
+class PokeNode(ASTNode):
+    """'poke <addr>, <value>' — writes one byte to a memory address."""
+    def __init__(self, address, value):
+        super().__init__()
+        self.address = address
+        self.value = value
+    def __repr__(self):
+        return f"PokeNode({self.address}, {self.value})"
+
+class PackNode(ASTNode):
+    """'pack <format>, <value> [...]' — packs values into bytes per format string."""
+    def __init__(self, fmt, values):
+        super().__init__()
+        self.fmt = fmt
+        self.values = values
+    def __repr__(self):
+        return f"PackNode({self.fmt}, {self.values})"
+
+class UnpackNode(ASTNode):
+    """'unpack <format>, <bytes>' — unpacks bytes into values per format string."""
+    def __init__(self, fmt, bytes_val):
+        super().__init__()
+        self.fmt = fmt
+        self.bytes_val = bytes_val
+    def __repr__(self):
+        return f"UnpackNode({self.fmt}, {self.bytes_val})"
+
+class SyscallNode(ASTNode):
+    """'syscall <number>, <arg> [...]' — makes a system call."""
+    def __init__(self, number, args):
+        super().__init__()
+        self.number = number
+        self.args = args
+    def __repr__(self):
+        return f"SyscallNode({self.number}, {self.args})"
+
+class CallAddrNode(ASTNode):
+    """'call_addr <address>' — calls a function at a memory address."""
+    def __init__(self, address):
+        super().__init__()
+        self.address = address
+    def __repr__(self):
+        return f"CallAddrNode({self.address})"

@@ -14,7 +14,7 @@ class StmtMixin:
         # origin.toml, emit a DialectNode placeholder instead of parsing it.
         # Falls back to the legacy origin_bytecode.toml precompiled table.
         try:
-            from ..dialect import lookup_origin, lookup_dialect
+            from dialect import lookup_origin, lookup_dialect
             dialect_source = self.peek()
             origin_source = lookup_origin(dialect_source)
             legacy = None if origin_source is not None else lookup_dialect(dialect_source)
@@ -244,7 +244,7 @@ class StmtMixin:
                 if self.current_token().type == "BRACKET" and self.current_token().value == "{":
                     flags = self.block()
                 return CommandNode(command, flags)
-                
+            
             if tok.value == "execute":
                 self.eat("KEYWORD")
                 self.eat("KEYWORD")
@@ -423,7 +423,7 @@ class StmtMixin:
                     alias = self.eat("IDENT").value
                     return ImportAsNode(name, alias)
                 return ImportNode(name)
-
+                    
             if tok.value == "from":
                 self.eat("KEYWORD")
                 # Module name may be dotted (e.g. bc.byte_key)
@@ -479,7 +479,8 @@ class StmtMixin:
                 self.eat("KEYWORD")
                 return ExecNode(self.eat("STRING").value[1:-1])
 
-            if tok.value == "py":
+            if tok.value in ("py", "rust"):
+                lang = tok.value
                 self.eat("KEYWORD")
                 self.eat("BRACKET") # {
                 raw = ""
@@ -516,11 +517,12 @@ class StmtMixin:
                 if non_empty:
                     min_indent = min(len(l) - len(l.lstrip()) for l in non_empty)
                     lines = [l[min_indent:] if len(l) >= min_indent and l.strip() else l for l in lines]
-                return PyNode("\n".join(lines).strip("\n"))
+                return LangNode("\n".join(lines).strip("\n"), lang)
 
             if tok.value == "open":
                 # open <path-expr>, <mode-expr> as <name>
                 # e.g. open "data.txt", "r" as f
+                #      open f"TESTS(Or)\{code_name}", "r" as f
                 self.eat("KEYWORD")
                 path = self.special_expr()
                 self._expect_symbol(",")

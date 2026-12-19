@@ -77,7 +77,7 @@ sys.path.insert(0, os.path.expanduser("~/.origin/lib"))
 from origin.runner import run_origin
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Origin Programming Language v1.7.34")
+        print("Origin Programming Language v1.7.35")
         print("Usage: origin <file.or>")
         sys.exit(1)
     run_origin(sys.argv[1])

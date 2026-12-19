@@ -16,6 +16,7 @@ origin/bc/byteKey.py
 origin/bc/helpers.py
 origin/bc/svm.py
 origin/bc/to_byte.py
+origin/bc/rust_implementation/svm.rs
 origin/classes/__init__.py
 origin/classes/assign_classes.py
 origin/classes/base_classes.py
@@ -38,6 +39,7 @@ origin/interpreter/gen_func.py
 origin/interpreter/gen_sys.py
 origin/interpreter/hardware.py
 origin/interpreter/interpreter_point.py
+origin/interpreter/mcp_client.py
 origin/lexer/__init__.py
 origin/lexer/lexer_point.py
 origin/lexer/lexer_regex.py

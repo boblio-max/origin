@@ -1,3 +1,5 @@
+from typing import List, Optional
+
 from .base_classes import *
 
 class PassNode(ASTNode):
@@ -101,13 +103,13 @@ class ExecuteNode(ASTNode):
         return f"ExecuteNode({self.command})"
     
 class AddrNode(ASTNode):
-    """Address operation (get_addr)."""
-    def __init__(self, name, value, _type=None):
+    """Address operation (get_addr <name> — pushes id of variable onto stack)."""
+    def __init__(self, name):
         super().__init__()
-        self.name, self.value, self.type = name, value, _type
+        self.name = name
     def __repr__(self):
-        return f"AddrNode({self.name}, {self.value}, {self.type})"
-
+        return f"AddrNode({self.name})"
+    
 class MCPInitNode(ASTNode):
     """MCP init operation (binds an MCP client to a name)."""
     def __init__(self, url: str, token: str | None = None):
@@ -117,3 +119,12 @@ class MCPInitNode(ASTNode):
     def __repr__(self):
         return f"MCPInitNode({self.url}, {self.token})"
     
+class MCPUtilNode(ASTNode):
+    """MCP call operation (calls a tool on an MCP client)."""
+    def __init__(self, name: str, method: str, params: Optional[List[ASTNode]] = None):
+        super().__init__()
+        self.name = name
+        self.method = method
+        self.params = params
+    def __repr__(self):
+        return f"MCPUtilNode({self.name}, {self.method}, {self.params})"

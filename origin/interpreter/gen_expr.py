@@ -17,8 +17,13 @@ class ExprMixin:
             subprocess.run([sys.executable, runner_path, temp_file])
             return ""
 
-        if isinstance(node, PyNode):
-            return node.code
+        if isinstance(node, LangNode):
+            if node.lang == "py":
+                return node.code
+            raise RuntimeError(
+                f"AST interpreter cannot run lang='{node.lang}' blocks "
+                "(only 'py' is supported here). Use the bytecode VM for rust { ... } blocks."
+            )
 
         elif isinstance(node, AssignNode):
             if isinstance(node.value, ImuNode):
@@ -119,4 +124,5 @@ class ExprMixin:
             result = subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", "C:\\Users\\smile\\OneDrive\\Documents\\GitHub\\origin-dev\\test.ps1"], check=True, capture_output=True, text=True)
             return (result.stdout)
 
+            
         return super()._generate_core(node)

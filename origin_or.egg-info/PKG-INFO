@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: origin-or
-Version: 1.7.34
+Version: 1.7.35
 Summary: The Origin programming language
 Author: Nikhil Mahankali
 Classifier: Development Status :: 4 - Beta
@@ -26,7 +26,7 @@ Dynamic: provides-extra
 Dynamic: requires-python
 Dynamic: summary
 
-# Origin Programming Language · v1.7.34
+# Origin Programming Language · v1.7.35
 
 **Origin** is my programming language — English-like syntax, strict typing, hardware-first (GPIO/servo primitives for Raspberry Pi), and the full Python ecosystem underneath. this repo is the stable release: `pip install origin-or` and you're writing `.or` files. dev chaos happens in `origin-dev`; this is the polished snapshot.
 

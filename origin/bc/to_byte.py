@@ -3,9 +3,9 @@ import csv
 import math
 import sys
 from pathlib import Path
-from .classes import *
-from .lexer import lex
-from .parser import Parser
+from ..classes import *
+from ..lexer import lex
+from ..parser import Parser
 from .byteKey import OpCode
 import socket
 
@@ -608,7 +608,7 @@ class Compiler:
             or_path = lib_dir / f"{node.name}.or"
             if or_path.exists():
                 lib_path = str(lib_dir).replace("\\", "\\\\")
-                preamble = PyNode(f"import sys as _sys\nif r'{lib_path}' not in _sys.path:\n    _sys.path.insert(0, r'{lib_path}')")
+                preamble = LangNode(f"import sys as _sys\nif r'{lib_path}' not in _sys.path:\n    _sys.path.insert(0, r'{lib_path}')", "py")
                 self.compile(preamble)
                 with open(or_path, encoding="utf-8") as f:
                     code = [line.rstrip("\n") for line in f]
@@ -759,14 +759,19 @@ class Compiler:
             self.emit(OpCode.PUSH_CONST, idx)
             self.emit(OpCode.EXEC_PY)
 
-        elif isinstance(node, PyNode):
-            idx = self.add_constant(node.code)
-            self.emit(OpCode.PUSH_CONST, idx)
-            self.emit(OpCode.EXEC_PY)
-        elif isinstance(node, RustNode):
-            idx = self.add_constant(node.code)
-            self.emit(OpCode.PUSH_CONST, idx)
-            self.emit(OpCode.EXEC_RUST)
+        elif isinstance(node, LangNode):
+            if node.lang == "py":
+                idx = self.add_constant(node.code)
+                self.emit(OpCode.PUSH_CONST, idx)
+                self.emit(OpCode.EXEC_PY)
+            elif node.lang == "rust":
+                idx = self.add_constant(node.code)
+                self.emit(OpCode.PUSH_CONST, idx)
+                self.emit(OpCode.EXEC_RUST)
+            else:
+                raise self._error(
+                    f"Unsupported lang block '{node.lang}'; only 'py' and 'rust' are compiled."
+                )
         elif isinstance(node, ImuNode):
             # Mirror interpreter.py:360 - handled via EXEC_PY to import and instantiate
             code = f"from {node.name} import {node.name}\n__imu_tmp = {node.name}({node.address})"

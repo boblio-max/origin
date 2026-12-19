@@ -8,14 +8,14 @@ import re
 import ctypes
 import struct
 from pathlib import Path
-# from ORIGIN_CODE.classes import *
+# from classes import *
 from .byteKey import OpCode
 from .helpers import OriginClass, OriginInstance, BoundMethod
 
 # Policy engine (default-deny). Wired into peek/poke/call_addr so that
 # arbitrary memory access and raw address calls require an explicit allow rule.
 try:  # policy ships with the stable origin package; fall back to allow-all
-    from ..policy import get_policy_engine  # type: ignore
+    from origin.policy import get_policy_engine  # type: ignore
 except Exception:  # pragma: no cover
     def get_policy_engine():  # type: ignore
         return None
@@ -722,6 +722,20 @@ class sVM:
                         import traceback
                         traceback.print_exc()
 
+            elif opcode == OpCode.EXEC_RUST:
+                # Embedded Rust cannot be compiled/executed at runtime by
+                # the Python VM. Pop the source string (matching stack effect),
+                # warn, and continue gracefully instead of aborting the VM.
+                # rust { ... } blocks require the Rust SVM to actually run.
+                _code = self.stack.pop()
+                print(
+                    "EXEC_RUST: embedded Rust blocks are not executable by "
+                    "the Python VM; treated as no-op. Use the Rust SVM "
+                    "(runnerSVM with my_rust_module) to run rust { ... } blocks.",
+                    file=sys.stderr,
+                )
+                self.stack.append(None)
+
             elif opcode == OpCode.HALT:
                 break
 
@@ -1064,5 +1078,5 @@ class sVM:
             pass
 
 
-# Backwards-compatible alias used by ORIGIN_CODE/runnerByte.py
+# Backwards-compatible alias used by runnerByte.py
 VM = sVM

@@ -4,7 +4,7 @@ from multiprocessing import Process
 from ..lexer import lex
 from ..parser import Parser
 from ..classes import *
-
+from .base import BaseInterpreter
 
 class SysMixin:
     def _generate_core(self, node):
@@ -47,35 +47,16 @@ class SysMixin:
             return f"{node.name}.{node.type_} = {self.generate(node.params)}"
 
         elif isinstance(node, ImportNode):
-            if node.name in self.original_imports:
-                path = self.original_imports[node.name]
-                with open(path, "r", encoding="utf-8") as f:
-                    code = f.read()
-                _lex = lex(code.splitlines())
-                _parse = Parser(_lex).program()
-                return self.generate(_parse)
-
-            lib_dir = Path(__file__).resolve().parent / "lib"
-            or_path = lib_dir / f"{node.name}.or"
-            py_path = lib_dir / f"{node.name}.py"
-            if or_path.exists():
-                lib_path = str(lib_dir).replace("\\", "\\\\")
-                preamble = f"import sys as _sys\nif r'{lib_path}' not in _sys.path:\n    _sys.path.insert(0, r'{lib_path}')\n"
-                with open(or_path, encoding="utf-8") as f:
-                    code = [line.rstrip("\n") for line in f]
-                _lex = lex(code)
-                _parse = Parser(_lex).program()
-                return preamble + self.generate(_parse)
-            elif py_path.exists():
-                return f"exec(open({str(py_path)!r}).read())"
-            else:
-                return f"import {node.name}"
+            self._add_import("import", node.name, None)
+            return ""
 
         elif isinstance(node, ImportAsNode):
-            return f"import {node.name} as {node.alias}"
+            self._add_import("import_as", node.name, node.alias)
+            return ""
 
         elif isinstance(node, ImportFromNode):
-            return f"from {node.lib} import {node.name}"
+            self._add_import("from_import", node.name, node.lib)
+            return ""
 
         elif isinstance(node, ReturnNode):
             return f"return {self.generate(node.value)}"
@@ -156,10 +137,20 @@ class SysMixin:
             # Dialect lines are bytecode-only; the AST interpreter cannot
             # inline them, so they are skipped (pass). Use VM mode for dialects.
             return "pass"
-        
+
         elif isinstance(node, MCPInitNode):
+            # url/token are already stripped string literals from the parser;
+            # render them as quoted Python literals so the generated call is valid.
             self._add_import("from_import", "MCPClient", "interpreter.mcp_client")
-            return f"MCPClient({node.url.value}, {node.token.value})"
+            return f"MCPClient({repr(node.url)}, {repr(node.token)})"
+        
+        elif isinstance(node, MCPUtilNode):
+            # Generate Python code that runs at runtime, not at compile time.
+            name = node.name
+            method = node.method
+            params = node.params if node.params else []
+            params_code = ", ".join(self.generate(param) for param in params)
+            return f"{node.name}.call_tool({repr(method)}, [{params_code}])"
         
         elif isinstance(node, CommandNode):
             # Generate Python code that runs at runtime, not at compile time.
