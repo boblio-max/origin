@@ -1,0 +1,239 @@
+# Origin Standard Library
+# pathlib
+#
+# High-level filesystem path abstraction.
+# Low-level filesystem interaction is delegated to OSEE.
+
+class Path(value: str) {
+
+    # --------------------------------------------------------
+    # Path construction
+    # --------------------------------------------------------
+
+    def join(other: str) {
+        return Path(self.value + "/" + other)
+    }
+
+    def parent() {
+        let p: str = self.value
+        let result: str = ""
+        py {
+            import os as _os
+            result = _os.path.dirname(p)
+        }
+        return Path(result)
+    }
+
+    def name() {
+        let p: str = self.value
+        let result: str = ""
+        py {
+            import os as _os
+            result = _os.path.basename(p)
+        }
+        return result
+    }
+
+    def stem() {
+        let p: str = self.value
+        let result: str = ""
+        py {
+            import os as _os
+            result = _os.path.splitext(_os.path.basename(p))[0]
+        }
+        return result
+    }
+
+    def suffix() {
+        let p: str = self.value
+        let result: str = ""
+        py {
+            import os as _os
+            result = _os.path.splitext(_os.path.basename(p))[1]
+        }
+        return result
+    }
+
+    # --------------------------------------------------------
+    # Filesystem queries
+    # --------------------------------------------------------
+
+    def exists() {
+        let p: str = self.value
+        let result: bool = false
+        py {
+            import os as _os
+            result = _os.path.exists(p)
+        }
+        return result
+    }
+
+    def is_file() {
+        let p: str = self.value
+        let result: bool = false
+        py {
+            import os as _os
+            result = _os.path.isfile(p)
+        }
+        return result
+    }
+
+    def is_dir() {
+        let p: str = self.value
+        let result: bool = false
+        py {
+            import os as _os
+            result = _os.path.isdir(p)
+        }
+        return result
+    }
+
+    # --------------------------------------------------------
+    # Filesystem operations
+    # --------------------------------------------------------
+
+    def mkdir() {
+        let p: str = self.value
+        py {
+            import os as _os
+            _os.makedirs(p, exist_ok=True)
+        }
+    }
+
+    def rmdir() {
+        let p: str = self.value
+        py {
+            import os as _os
+            _os.rmdir(p)
+        }
+    }
+
+    def unlink() {
+        let p: str = self.value
+        py {
+            import os as _os
+            _os.remove(p)
+        }
+    }
+
+    def rename(target: str) {
+        let p: str = self.value
+        py {
+            import os as _os
+            _os.rename(p, target)
+        }
+    }
+
+    # --------------------------------------------------------
+    # File I/O
+    # --------------------------------------------------------
+
+    def read_text() {
+        let p: str = self.value
+        let result: str = ""
+        py {
+            import os as _os
+            with open(p, "r", encoding="utf-8") as _f:
+                result = _f.read()
+        }
+        return result
+    }
+
+    def write_text(data: str) {
+        let p: str = self.value
+        py {
+            import os as _os
+            with open(p, "w", encoding="utf-8") as _f:
+                _f.write(data)
+        }
+    }
+
+    def read_bytes() {
+        let p: str = self.value
+        let result: list = []
+        py {
+            import os as _os
+            with open(p, "rb") as _f:
+                result = list(_f.read())
+        }
+        return result
+    }
+
+    def write_bytes(data) {
+        let p: str = self.value
+        py {
+            import os as _os
+            with open(p, "wb") as _f:
+                _f.write(bytes(data))
+        }
+    }
+
+    # --------------------------------------------------------
+    # Directory traversal
+    # --------------------------------------------------------
+
+    def iterdir() {
+        let p: str = self.value
+        let result: list = []
+        py {
+            import os as _os
+            result = [_os.path.join(p, name) for name in _os.listdir(p)]
+        }
+        return result
+    }
+
+    def glob(pattern: str) {
+        let p: str = self.value
+        let result: list = []
+        py {
+            import os as _os
+            import glob as _glob
+            result = _glob.glob(_os.path.join(p, pattern))
+        }
+        return result
+    }
+
+    def rglob(pattern: str) {
+        let p: str = self.value
+        let result: list = []
+        py {
+            import os as _os
+            import glob as _glob
+            result = _glob.glob(_os.path.join(p, "**", pattern), recursive=True)
+        }
+        return result
+    }
+
+    # --------------------------------------------------------
+    # Path resolution
+    # --------------------------------------------------------
+
+    def absolute() {
+        let p: str = self.value
+        let result: str = ""
+        py {
+            import os as _os
+            result = _os.path.abspath(p)
+        }
+        return Path(result)
+    }
+
+    def resolve() {
+        let p: str = self.value
+        let result: str = ""
+        py {
+            import os as _os
+            result = _os.path.realpath(p)
+        }
+        return Path(result)
+    }
+
+    # --------------------------------------------------------
+    # Representation
+    # --------------------------------------------------------
+
+    def __str__() {
+        return self.value
+    }
+
+}

@@ -3,9 +3,9 @@ let _OSPR = none
 py {
     import sys, os
     for _c in [
-        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'ORIGIN_CODE', 'lib'),
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lib'),
         os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib'),
-        os.path.join(os.getcwd(), 'ORIGIN_CODE', 'lib'),
+        os.path.join(os.getcwd(), 'lib'),
         os.path.join(os.getcwd(), 'lib'),
     ]:
         if os.path.isfile(os.path.join(_c, 'ospr.py')):

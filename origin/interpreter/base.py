@@ -1,5 +1,5 @@
 """Base interpreter: state, analysis passes, generate() wrapper."""
-from ..classes import *
+from .classes import *
 
 
 class BaseInterpreter:
@@ -10,6 +10,7 @@ class BaseInterpreter:
         # Internal tracking (optional, could be moved to a flag)
         self.CONST_VARS = {}
         self.imports = []
+        self._import_seen = set()  # dedup guard for import hoisting
         self.classes = {}
         self.original_imports = {}
         # Track whether we're generating code inside a class body
@@ -79,6 +80,7 @@ class BaseInterpreter:
 
     def generate(self, node):
         """Recursively translate an AST node into Python source text."""
+        
         if node is None:
             return ""
 
@@ -90,7 +92,21 @@ class BaseInterpreter:
 
         if isinstance(node, ProgramNode):
             self._collect_module_vars(node)
-            return "\n".join(self.generate(stmt) for stmt in node.statements)
+            self.imports = []
+            self._import_seen = set()
+            body_statements = []
+            for stmt in node.statements:
+                if isinstance(stmt, ImportNode):
+                    self._add_import("import", stmt.name, None)
+                elif isinstance(stmt, ImportAsNode):
+                    self._add_import("import_as", stmt.name, stmt.alias)
+                elif isinstance(stmt, ImportFromNode):
+                    self._add_import("from_import", stmt.name, stmt.lib)
+                else:
+                    body_statements.append(stmt)
+            body = "\n".join(self.generate(stmt) for stmt in body_statements)
+            header = self._build_import_header()
+            return (header + "\n" + body) if header else body
 
         elif isinstance(node, BlockNode):
             return "\n".join(self.generate(stmt) for stmt in node.statements)
@@ -103,3 +119,25 @@ class BaseInterpreter:
         if not code: return " " * indent + "pass"
         spaces = " " * indent
         return "\n".join(spaces + line if line.strip() else line for line in code.split("\n"))
+
+    def _add_import(self, itype, name, param):
+        """Register an import for hoisting. Tuples are (type, name, param)."""
+        key = (itype, name, param)
+        if key in self._import_seen:
+            return  # duplicate — skip
+        self._import_seen.add(key)
+        self.imports.append((itype, name, param))
+
+    def _build_import_header(self):
+        """Render self.imports into the leading import block of generated Python."""
+        if not self.imports:
+            return ""
+        lines = []
+        for itype, name, param in self.imports:
+            if itype == "import":
+                lines.append(f"import {name}")
+            elif itype == "import_as":
+                lines.append(f"import {name} as {param}")
+            elif itype == "from_import":
+                lines.append(f"from {param} import {name}")
+        return "\n".join(lines)

@@ -7,7 +7,11 @@ import threading
 import re
 import ctypes
 import struct
+import subprocess as sp
+import tempfile
 from pathlib import Path
+import json
+import platform
 # from classes import *
 from .byteKey import OpCode
 from .helpers import OriginClass, OriginInstance, BoundMethod
@@ -19,7 +23,6 @@ try:  # policy ships with the stable origin package; fall back to allow-all
 except Exception:  # pragma: no cover
     def get_policy_engine():  # type: ignore
         return None
-
 
 def _policy_allowed(operation: str, **kwargs) -> bool:
     """Ask the policy engine whether ``operation`` is allowed.
@@ -179,19 +182,196 @@ def _svm_syscall(number, args):
         return len(args)
     return -1  # ENOSYS
 
+
+# --- Embedded Rust block runner (synthetic Cargo crate + shared cache) ---
+# Dependencies are declared inside a rust block with comment lines:
+#   // origin_dep: rand = "0.8"
+# Each value is copied verbatim below [dependencies] in a generated Cargo.toml.
+# A block's source + deps are hashed into a cache dir under the OS temp folder
+# (override with ORIGIN_RUST_CACHE); compiled binaries are cached by that hash
+# and all synthetic crates share one Cargo target directory so external crates
+# compile once.
+_RUST_LOCK = threading.Lock()
+_RUST_DEPS_RE = re.compile(r"^\s*//\s*origin[\s_-]*dep\s*:\s*(.+?)\s*$")
+_RUST_EDITION_RE = re.compile(r"^\s*//\s*origin[\s_-]*edition\s*:\s*(\d+)\s*$")
+_RUST_CACHE_FORMAT = "v1"
+
+
+def _fnv1a64(data: bytes) -> int:
+    h = 0xCBF29CE484222325
+    for b in data:
+        h ^= b
+        h = (h * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def _write_rust_file(path: Path, content: str) -> None:
+    try:
+        if path.read_text(encoding="utf-8") == content:
+            return
+    except OSError:
+        pass
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _run_rust_block(code: str) -> None:
+    deps = []
+    edition = "2021"
+    for line in code.splitlines():
+        m = _RUST_DEPS_RE.match(line)
+        if m:
+            deps.append(m.group(1).strip())
+            continue
+        m = _RUST_EDITION_RE.match(line)
+        if m:
+            edition = m.group(1)
+    deps_text = "\n".join(deps)
+    payload = f"{_RUST_CACHE_FORMAT}\0{edition}\0{deps_text}\0{code}".encode("utf-8")
+    digest = f"{_fnv1a64(payload):016x}"
+    cache_root = Path(os.environ.get("ORIGIN_RUST_CACHE") or (Path(tempfile.gettempdir()) / "origin_rust_cache"))
+    crate_name = f"origin_block_{digest}"
+    crate_dir = cache_root / "crates" / crate_name
+    target_dir = cache_root / "target"
+    exe_path = target_dir / "release" / (crate_name + (".exe" if os.name == "nt" else ""))
+    manifest = (
+        "[package]\n"
+        f'name = "{crate_name}"\n'
+        'version = "0.0.0"\n'
+        f'edition = "{edition}"\n\n'
+        "[workspace]\n\n"
+        "[dependencies]\n"
+        f"{deps_text}\n"
+    )
+    main_rs = "fn main() {\n" + code + "\n}\n"
+
+    with _RUST_LOCK:
+        if not exe_path.exists():
+            (crate_dir / "src").mkdir(parents=True, exist_ok=True)
+            _write_rust_file(crate_dir / "Cargo.toml", manifest)
+            _write_rust_file(crate_dir / "src" / "main.rs", main_rs)
+            compiled = sp.run(
+                [
+                    "cargo", "build", "--release", "--quiet",
+                    "--manifest-path", str(crate_dir / "Cargo.toml"),
+                    "--target-dir", str(target_dir),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            if compiled.returncode != 0:
+                sys.stderr.write(compiled.stderr)
+                raise RuntimeError(
+                    f"rust block compilation failed (cargo exit {compiled.returncode})"
+                )
+    ran = sp.run([str(exe_path)])
+    if ran.returncode != 0:
+        raise RuntimeError(f"rust block executable exited with code {ran.returncode}")
+
+
 class sVM:
     def __init__(self, bytecode, constants):
         self.bytecode = bytecode
         self.constants = constants
         self.stack = []
         self.variables = {}
+        self.rust_vars = None
         self.pc = 0
         self.call_stack = []
         self.try_catch_stack = []
         # MCP client registry: handle -> {"url": ..., "token": ...} ([SIM])
         self.mcp_clients = {}
         self._mcp_next_id = 0
+        
+    def _rust_getter(self, type_of_var):
+        if type_of_var is None:
+            return "get_value"
+        elif isinstance(type_of_var, bool):
+            return "get_bool"
+        elif isinstance(type_of_var, int):
+            return "get_i64"
+        elif isinstance(type_of_var, float):
+            return "get_f64"
+        elif isinstance(type_of_var, str):
+            return "get_str"   
+        elif isinstance(type_of_var, list):
+            return "get_value"  
+        elif isinstance(type_of_var, dict):
+            return "get_value"     
+        raise ValueError(f"unsupported wire value type: {type(type_of_var).__name__}")
+    
+    def wireframe(self):
+        """ Writes all the Origin values to a json file
+        """
+        
+        checked_vars = {}
+        for i in self.variables:
+            if i.startswith("__"):
+                pass
+            elif self._check_type(self.variables[i]) != NotImplemented:
+                checked_vars[i] = self._check_type(self.variables[i])
+            else:
+                pass
+        with open("rust_variables.json", "w") as f:
+            json.dump(checked_vars, f, separators=(',', ':'))
+        self.rust_vars = checked_vars
+    def _check_type(self, v, active=None):
+        """Convert an Origin value to a JSON-wire value.
 
+        Returns a plain JSON-safe value (None/bool/int/float/str/list/dict)
+        or NotImplemented when the value is not wire-compatible.
+        `active` tracks container ids on the current recursion path so cycles
+        are rejected without hitting RecursionError.
+        """
+        if active is None:
+            active = set()
+        if v is None:
+            return None
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, int):
+            if -(2 ** 63) <= v < 2 ** 63:
+                return v
+            return NotImplemented
+        if isinstance(v, float):
+            if math.isfinite(v):
+                return v
+            return NotImplemented
+        if isinstance(v, str):
+            return v
+        if isinstance(v, (list, tuple)):
+            if id(v) in active:
+                return NotImplemented
+            active.add(id(v))
+            try:
+                out = []
+                for item in v:
+                    converted = self._check_type(item, active)
+                    if converted is NotImplemented:
+                        return NotImplemented
+                    out.append(converted)
+                return out
+            finally:
+                active.discard(id(v))
+        if isinstance(v, dict):
+            if id(v) in active:
+                return NotImplemented
+            active.add(id(v))
+            try:
+                out = {}
+                for key, value in v.items():
+                    if not isinstance(key, str):
+                        return NotImplemented
+                    converted = self._check_type(value, active)
+                    if converted is NotImplemented:
+                        return NotImplemented
+                    out[key] = converted
+                return out
+            finally:
+                active.discard(id(v))
+        return NotImplemented
+        
     def run(self):
         while self.pc < len(self.bytecode):
             opcode = self.bytecode[self.pc]
@@ -728,12 +908,320 @@ class sVM:
                 # warn, and continue gracefully instead of aborting the VM.
                 # rust { ... } blocks require the Rust SVM to actually run.
                 _code = self.stack.pop()
-                print(
-                    "EXEC_RUST: embedded Rust blocks are not executable by "
-                    "the Python VM; treated as no-op. Use the Rust SVM "
-                    "(runnerSVM with my_rust_module) to run rust { ... } blocks.",
-                    file=sys.stderr,
-                )
+                self.wireframe()  
+                RUST_PRELUDE_1 = r'''
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug)]
+enum OriginValue {
+    Nil,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    List(Vec<OriginValue>),
+    Dict(BTreeMap<String, OriginValue>),
+}
+
+impl OriginValue {
+    fn kind(&self) -> &'static str {
+        match self {
+            OriginValue::Nil => "none",
+            OriginValue::Bool(_) => "bool",
+            OriginValue::Int(_) => "int",
+            OriginValue::Float(_) => "float",
+            OriginValue::Str(_) => "str",
+            OriginValue::List(_) => "list",
+            OriginValue::Dict(_) => "dict",
+        }
+    }
+}
+
+impl std::fmt::Display for OriginValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OriginValue::Nil => write!(f, "none"),
+            OriginValue::Bool(v) => write!(f, "{}", v),
+            OriginValue::Int(v) => write!(f, "{}", v),
+            OriginValue::Float(v) => write!(f, "{}", v),
+            OriginValue::Str(v) => write!(f, "{}", v),
+            OriginValue::List(items) => {
+                write!(f, "[")?;
+                for (idx, item) in items.iter().enumerate() {
+                    if idx > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", item)?;
+                }
+                write!(f, "]")
+            }
+            OriginValue::Dict(map) => {
+                write!(f, "{{")?;
+                for (idx, (key, value)) in map.iter().enumerate() {
+                    if idx > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}: {}", key, value)?;
+                }
+                write!(f, "}}")
+            }
+        }
+    }
+}
+
+struct JsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn new(text: &'a str) -> JsonParser<'a> {
+        JsonParser { bytes: text.as_bytes(), pos: 0 }
+    }
+
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && (self.bytes[self.pos] as char).is_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&self) -> u8 {
+        *self.bytes.get(self.pos).unwrap_or(&0)
+    }
+
+    fn parse_literal(&mut self, lit: &str) -> Result<(), String> {
+        let end = self.pos + lit.len();
+        if end <= self.bytes.len() && &self.bytes[self.pos..end] == lit.as_bytes() {
+            self.pos = end;
+            Ok(())
+        } else {
+            Err(format!("expected '{}' at {}", lit, self.pos))
+        }
+    }
+
+    fn parse_value(&mut self) -> Result<OriginValue, String> {
+        self.skip_ws();
+        match self.peek() {
+            b'n' => {
+                self.parse_literal("null")?;
+                Ok(OriginValue::Nil)
+            }
+            b't' => {
+                self.parse_literal("true")?;
+                Ok(OriginValue::Bool(true))
+            }
+            b'f' => {
+                self.parse_literal("false")?;
+                Ok(OriginValue::Bool(false))
+            }
+            b'"' => Ok(OriginValue::Str(self.parse_string()?)),
+            b'[' => self.parse_array(),
+            b'{' => self.parse_object(),
+            b'-' | b'0'..=b'9' => self.parse_number(),
+            other => Err(format!("unexpected character '{}' at {}", other as char, self.pos)),
+        }
+    }
+
+    fn parse_string(&mut self) -> Result<String, String> {
+        if self.peek() != b'"' {
+            return Err(format!("expected string at {}", self.pos));
+        }
+        self.pos += 1;
+        let mut out: Vec<u8> = Vec::new();
+        while self.pos < self.bytes.len() {
+            let c = self.bytes[self.pos];
+            self.pos += 1;
+            if c == b'"' {
+                return String::from_utf8(out).map_err(|_| "invalid UTF-8 in string".to_string());
+            } else if c == b'\\' {
+                if self.pos >= self.bytes.len() {
+                    return Err("unterminated escape in string".to_string());
+                }
+                let e = self.bytes[self.pos];
+                self.pos += 1;
+                match e {
+                    b'"' => out.push(b'"'),
+                    b'\\' => out.push(b'\\'),
+                    b'/' => out.push(b'/'),
+                    b'b' => out.push(8),
+                    b'f' => out.push(12),
+                    b'n' => out.push(b'\n'),
+                    b'r' => out.push(b'\r'),
+                    b't' => out.push(b'\t'),
+                    b'u' => {
+                        if self.pos + 4 > self.bytes.len() {
+                            return Err("bad unicode escape in string".to_string());
+                        }
+                        let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
+                            .map_err(|_| "bad unicode escape in string".to_string())?;
+                        let code = u32::from_str_radix(hex, 16)
+                            .map_err(|_| "bad unicode escape in string".to_string())?;
+                        let ch = char::from_u32(code)
+                            .ok_or_else(|| "invalid unicode code point in string".to_string())?;
+                        let mut buf = [0u8; 4];
+                        out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                        self.pos += 4;
+                    }
+                    other => return Err(format!("unknown escape '\\{}' in string", other as char)),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        Err("unterminated string".to_string())
+    }
+
+    fn parse_number(&mut self) -> Result<OriginValue, String> {
+        let start = self.pos;
+        while self.pos < self.bytes.len() {
+            let c = self.bytes[self.pos];
+            if c == b'-' || c == b'+' || c == b'.' || c == b'e' || c == b'E' || (c >= b'0' && c <= b'9') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        let s = std::str::from_utf8(&self.bytes[start..self.pos])
+            .map_err(|_| "invalid number".to_string())?;
+        if s.contains('.') || s.contains('e') || s.contains('E') {
+            s.parse::<f64>()
+                .map(OriginValue::Float)
+                .map_err(|e| format!("invalid number '{}': {}", s, e))
+        } else {
+            s.parse::<i64>()
+                .map(OriginValue::Int)
+                .map_err(|e| format!("invalid integer '{}': {}", s, e))
+        }
+    }
+
+    fn parse_array(&mut self) -> Result<OriginValue, String> {
+        self.pos += 1;
+        let mut items = Vec::new();
+        loop {
+            self.skip_ws();
+            if self.peek() == b']' {
+                self.pos += 1;
+                return Ok(OriginValue::List(items));
+            }
+            items.push(self.parse_value()?);
+            self.skip_ws();
+            match self.peek() {
+                b',' => self.pos += 1,
+                b']' => {
+                    self.pos += 1;
+                    return Ok(OriginValue::List(items));
+                }
+                _ => return Err(format!("expected ',' or ']' at {}", self.pos)),
+            }
+        }
+    }
+
+    fn parse_object(&mut self) -> Result<OriginValue, String> {
+        self.pos += 1;
+        let mut map = BTreeMap::new();
+        loop {
+            self.skip_ws();
+            if self.peek() == b'}' {
+                self.pos += 1;
+                return Ok(OriginValue::Dict(map));
+            }
+            if self.peek() != b'"' {
+                return Err(format!("expected string key at {}", self.pos));
+            }
+            let key = self.parse_string()?;
+            self.skip_ws();
+            if self.peek() != b':' {
+                return Err(format!("expected ':' at {}", self.pos));
+            }
+            self.pos += 1;
+            let value = self.parse_value()?;
+            map.insert(key, value);
+            self.skip_ws();
+            match self.peek() {
+                b',' => self.pos += 1,
+                b'}' => {
+                    self.pos += 1;
+                    return Ok(OriginValue::Dict(map));
+                }
+                _ => return Err(format!("expected ',' or '}}' at {}", self.pos)),
+            }
+        }
+    }
+}
+
+struct OriginBridge {
+    input: BTreeMap<String, OriginValue>,
+}
+
+impl OriginBridge {
+    fn from_env() -> OriginBridge {
+        let path = std::env::var("ORIGIN_RUST_INPUT")
+            .unwrap_or_else(|_| "rust_variables.json".to_string());
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read Origin variables from {}: {}", path, e));
+        let mut parser = JsonParser::new(&text);
+        let value = parser.parse_value()
+            .unwrap_or_else(|e| panic!("invalid Origin variables JSON in {}: {}", path, e));
+        match value {
+            OriginValue::Dict(input) => OriginBridge { input },
+            _ => panic!("Origin variables JSON in {} must be an object", path),
+        }
+    }
+
+    fn get_value(&self, name: &str) -> OriginValue {
+        match self.input.get(name) {
+            Some(value) => value.clone(),
+            None => panic!("Origin variable '{}' is not defined", name),
+        }
+    }
+
+    fn get_i64(&self, name: &str) -> i64 {
+        match self.get_value(name) {
+            OriginValue::Int(value) => value,
+            other => panic!("Origin variable '{}' expected int, got {}", name, other.kind()),
+        }
+    }
+
+    fn get_f64(&self, name: &str) -> f64 {
+        match self.get_value(name) {
+            OriginValue::Float(value) => value,
+            OriginValue::Int(value) => value as f64,
+            other => panic!("Origin variable '{}' expected float, got {}", name, other.kind()),
+        }
+    }
+
+    fn get_bool(&self, name: &str) -> bool {
+        match self.get_value(name) {
+            OriginValue::Bool(value) => value,
+            other => panic!("Origin variable '{}' expected bool, got {}", name, other.kind()),
+        }
+    }
+
+    fn get_str(&self, name: &str) -> String {
+        match self.get_value(name) {
+            OriginValue::Str(value) => value,
+            other => panic!("Origin variable '{}' expected str, got {}", name, other.kind()),
+        }
+    }
+}
+'''
+
+                RUST_PRELUDE_2 = "let origin = OriginBridge::from_env();\n"
+                
+                RUST_PRELUDE_3 = """"""
+                for i in self.rust_vars:
+                    constructed = f"let {i} = origin.{self._rust_getter(self.rust_vars[i])}(\"{i}\");\n"
+                    RUST_PRELUDE_3 += constructed
+                    
+                with open("temp.rs", "w") as f:
+                    f.write("fn main() {\n")
+                    f.writelines(f"\t{RUST_PRELUDE_1}")
+                    f.writelines(f"\t{RUST_PRELUDE_2}")
+                    f.writelines(f"\t{RUST_PRELUDE_3}")
+                    f.write(_code)
+                    f.write("\n}")
+                sp.run(["rustc", "temp.rs"], check=True, capture_output=True, text=True)
+                sp.run([r".\temp.exe" if platform.system() == "Windows" else r".\temp"])
                 self.stack.append(None)
 
             elif opcode == OpCode.HALT:
@@ -1076,7 +1564,6 @@ class sVM:
             # simplest: call run() for one iteration? Instead, handle CALL/RETURN etc. as no-op for parallel stub
             self.pc += 1
             pass
-
 
 # Backwards-compatible alias used by runnerByte.py
 VM = sVM

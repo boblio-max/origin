@@ -1,0 +1,94 @@
+# origin/lib/requests.or
+# Origin Standard Library
+# requests
+#
+# HTTP client wrapper around Python's `requests` library.
+#
+# Usage:
+#   import requests
+#   let resp = get("https://example.com", none, none)
+#   print resp["status_code"]
+#   print resp["text"]
+#   let resp2 = post("https://httpbin.org/post", none, none, none, { "key": "value" })
+#
+# Dependency: pip install requests
+
+# Bind the real Python `requests` module into the shared namespace once,
+# when the library is imported. Falls back to None if not installed.
+py {
+    try:
+        import requests as _requests
+    except ImportError:
+        _requests = None
+}
+
+# Core request. Returns a dict with keys:
+#   status_code (int), text (str), headers (dict), json (any), error (str or None)
+def _request(method, url, headers, params, data, json_body) {
+    let _method: str = method
+    let _url: str = url
+    let _headers = headers
+    let _params = params
+    let _data = data
+    let _json_body = json_body
+    let _result: dict = {}
+    py {
+        if _requests is None:
+            _result = {
+                "status_code": 0,
+                "text": "",
+                "headers": {},
+                "json": None,
+                "error": "requests library not installed. run: pip install requests"
+            }
+        else:
+            _h = _headers if _headers is not None else {}
+            _p = _params if _params is not None else {}
+            _d = _data if _data is not None else None
+            _j = _json_body if _json_body is not None else None
+            _r = _requests.request(_method, _url, headers=_h, params=_p, data=_d, json=_j)
+            _j2 = None
+            try:
+                _j2 = _r.json()
+            except Exception:
+                _j2 = None
+            _result = {
+                "status_code": _r.status_code,
+                "text": _r.text,
+                "headers": dict(_r.headers),
+                "json": _j2,
+                "error": None
+            }
+    }
+    return _result
+}
+
+# Convenience methods
+
+def get(url, headers, params) {
+    return _request("get", url, headers, params, none, none)
+}
+
+def post(url, headers, params, data, json_body) {
+    return _request("post", url, headers, params, data, json_body)
+}
+
+def put(url, headers, params, data, json_body) {
+    return _request("put", url, headers, params, data, json_body)
+}
+
+def delete(url, headers, params) {
+    return _request("delete", url, headers, params, none, none)
+}
+
+def patch(url, headers, params, data, json_body) {
+    return _request("patch", url, headers, params, data, json_body)
+}
+
+def head(url, headers, params) {
+    return _request("head", url, headers, params, none, none)
+}
+
+def options(url, headers, params) {
+    return _request("options", url, headers, params, none, none)
+}

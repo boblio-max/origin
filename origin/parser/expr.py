@@ -140,21 +140,42 @@ class ExprMixin:
                     prompt = StringNode(self.eat("STRING").value[1:-1])
                 return InputNode(prompt)
             
+            if tok.value == "mcp":
+                self.eat("KEYWORD")
+                self.eat("SYMBOL")  # .
+                if self.current_token().type != "IDENT":
+                    raise self._error("Expected method name after 'mcp.'")
+                method = self.eat("IDENT")  # method name
+                self.eat("SYMBOL") # .
+                # Parse optional arguments: mcp.method arg1, arg2
+                tool_called = None
+                if self.current_token().type != "IDENT":
+                    raise self._error("Expected tool called after 'mcp.method.'")
+                tool_called = self.eat("IDENT")
+                params = []
+                self.skip_newlines()
+                if self.current_token().type not in ("NEWLINE", "EOF"):
+                    params.append(self.special_expr())
+                    while self.current_token().type == "SYMBOL" and self.current_token().value == ",":
+                        self.eat("SYMBOL")
+                        params.append(self.special_expr())
+                return MCPUtilNode(method.value, tool_called.value, params)
+
             if tok.value == "use":
                 self.eat("KEYWORD")  # use
                 if self.current_token().type in ["STRING"]:
-                    url = self.eat("STRING").value
+                    url = self.eat("STRING").value[1:-1]
                 elif self.current_token().type in ["IDENT"]:
-                    url = self.eat("IDENT")
+                    url = self.eat("IDENT").value
                 else:
                     raise SyntaxError("Required URL for MCP")
                 self.eat("KEYWORD") # with
                 if self.current_token().value in ["tok", "token"]:
                     self.eat("KEYWORD") # tok/token
                 if self.current_token().type in ["STRING"]:
-                    token = self.eat("STRING")
-                elif self.current_token().type in ["IDENT", "STRING"]:
-                    token = self.eat("IDENT")
+                    token = self.eat("STRING").value[1:-1]
+                elif self.current_token().type in ["IDENT"]:
+                    token = self.eat("IDENT").value
                 else:
                     raise SyntaxError("Required token for MCP use")
                 return MCPInitNode(url, token)
@@ -162,9 +183,60 @@ class ExprMixin:
                 self.eat("KEYWORD")
                 if self.current_token().type == "IDENT":
                     name = self.eat("IDENT").value
-                    return AddrNode(name,FlagNode("get_addr"), None)
+                    return AddrNode(name)
                 else:
                     raise self._error("Expected identifier after 'get_addr'")
+                
+            if tok.value == "sizeof":
+                self.eat("KEYWORD")
+                expr = self.special_expr()
+                return SizeofNode(expr)
+                
+            if tok.value == "peek":
+                self.eat("KEYWORD")
+                address = self.special_expr()
+                return PeekNode(address)
+                
+            if tok.value == "poke":
+                self.eat("KEYWORD")
+                address = self.special_expr()
+                self.eat("SYMBOL", ",")
+                value = self.special_expr()
+                return PokeNode(address, value)
+                
+            if tok.value == "pack":
+                self.eat("KEYWORD")
+                fmt = self.special_expr()
+                self.eat("SYMBOL", ",")
+                values = [self.special_expr()]
+                while self.current_token().type == "SYMBOL" and self.current_token().value == ",":
+                    self.eat("SYMBOL")
+                    values.append(self.special_expr())
+                return PackNode(fmt, values)
+                
+            if tok.value == "unpack":
+                self.eat("KEYWORD")
+                fmt = self.special_expr()
+                self.eat("SYMBOL", ",")
+                bytes_val = self.special_expr()
+                return UnpackNode(fmt, bytes_val)
+                
+            if tok.value == "syscall":
+                self.eat("KEYWORD")
+                number = self.special_expr()
+                args = []
+                if self.current_token().type == "SYMBOL" and self.current_token().value == ",":
+                    self.eat("SYMBOL")
+                    args.append(self.special_expr())
+                    while self.current_token().type == "SYMBOL" and self.current_token().value == ",":
+                        self.eat("SYMBOL")
+                        args.append(self.special_expr())
+                return SyscallNode(number, args)
+                
+            if tok.value == "call_addr":
+                self.eat("KEYWORD")
+                address = self.special_expr()
+                return CallAddrNode(address)
                 
             if tok.value == "sqrt":
                 self.eat("KEYWORD")

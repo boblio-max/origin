@@ -1,4 +1,4 @@
-"//" = { bytecode = [  ], constants = [  ] }
-"Math.PI;" = { bytecode = [ 1, 0 ], constants = [ 3.141592653589793 ] }
-"Math.PI" = { bytecode = [ 1, 0 ], constants = [ 3.141592653589793 ] }
-"test" = { bytecode = [ 2, 0, 22 ], constants = [ "x" ] }
+"//" = { bytecode = [ 31 ], constants = [  ] }
+"Math.PI;" = { bytecode = [ 1, 0, 31 ], constants = [ 3.141592653589793 ] }
+"Math.PI" = { bytecode = [ 1, 0, 31 ], constants = [ 3.141592653589793 ] }
+"test" = { bytecode = [ 2, 0, 22, 31 ], constants = [ "x" ] }
